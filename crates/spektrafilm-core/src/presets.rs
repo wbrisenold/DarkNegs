@@ -421,12 +421,20 @@ const NEGS_EXTENSIONS: [(&str, &str); 2] = [
 fn default_state() -> &'static Value {
     static STATE: OnceLock<Value> = OnceLock::new();
     STATE.get_or_init(|| {
-        let mut state: Value = serde_json::from_str(DEFAULT_GUI_STATE).expect("the frozen GUI state is JSON");
-        let defaults = serde_json::to_value(RuntimeParams::default()).expect("RuntimeParams serializes");
+        let mut state: Value =
+            serde_json::from_str(DEFAULT_GUI_STATE).expect("the frozen GUI state is JSON");
+        let defaults =
+            serde_json::to_value(RuntimeParams::default()).expect("RuntimeParams serializes");
         for (section, key) in NEGS_EXTENSIONS {
-            let path = negs_path(&format!("{section}.{key}")).expect("extensions sit in mapped sections");
-            let value = get(&defaults, &path).expect("extensions are Negs params").clone();
-            state[section].as_object_mut().expect("extension sections exist").insert(key.into(), value);
+            let path =
+                negs_path(&format!("{section}.{key}")).expect("extensions sit in mapped sections");
+            let value = get(&defaults, &path)
+                .expect("extensions are Negs params")
+                .clone();
+            state[section]
+                .as_object_mut()
+                .expect("extension sections exist")
+                .insert(key.into(), value);
         }
         state
     })
@@ -1056,7 +1064,10 @@ mod tests {
         assert_eq!(applied.prep.highlights, -65.0);
         assert_eq!(applied.camera.exposure_compensation_ev, 0.0);
         // A photograph of a scene takes the preset's balance.
-        assert_eq!(applied.enlarger.print_exposure, preset.params.enlarger.print_exposure);
+        assert_eq!(
+            applied.enlarger.print_exposure,
+            preset.params.enlarger.print_exposure
+        );
     }
 
     #[test]
@@ -1074,20 +1085,41 @@ mod tests {
         current.film_render.grain.active = !preset.params.film_render.grain.active;
         // A NEF read at As shot: the preset's Daylight would read it anew.
         current.io.raw_white_balance.mode = spektrafilm_io::RawWhiteBalanceMode::AsShot;
-        assert_ne!(preset.params.io.raw_white_balance.mode, current.io.raw_white_balance.mode);
+        assert_ne!(
+            preset.params.io.raw_white_balance.mode,
+            current.io.raw_white_balance.mode
+        );
         let applied = apply(&preset.params, &current);
         assert_eq!(applied.io.raw_white_balance, current.io.raw_white_balance);
         assert_eq!(applied.io.lens_correction, current.io.lens_correction);
-        assert_eq!(applied.io.input_interpretation, current.io.input_interpretation);
+        assert_eq!(
+            applied.io.input_interpretation,
+            current.io.input_interpretation
+        );
         assert!(applied.workflow.converts_film());
         assert_eq!(applied.film_render.convert.scan_illuminant, "D50");
         assert_eq!(applied.film_render.convert.exposure_compensation_ev, -0.4);
-        assert_eq!((applied.film_render.base.cyan, applied.film_render.base.yellow), (1.1, 0.9));
-        assert_eq!((applied.enlarger.m_filter_shift, applied.enlarger.y_filter_shift), (4.4, -1.8));
+        assert_eq!(
+            (
+                applied.film_render.base.cyan,
+                applied.film_render.base.yellow
+            ),
+            (1.1, 0.9)
+        );
+        assert_eq!(
+            (
+                applied.enlarger.m_filter_shift,
+                applied.enlarger.y_filter_shift
+            ),
+            (4.4, -1.8)
+        );
         assert_eq!(applied.enlarger.print_exposure, 0.87);
         assert!(!applied.io.scan_film);
         // The look is the preset's.
-        assert_eq!(applied.film_render.grain.active, preset.params.film_render.grain.active);
+        assert_eq!(
+            applied.film_render.grain.active,
+            preset.params.film_render.grain.active
+        );
     }
 
     #[test]
@@ -1142,12 +1174,24 @@ mod tests {
         let file: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(file["scanner"]["chroma_noise_reduction"], 60.0);
         let p = import(&text, &data).unwrap().params;
-        assert_eq!((p.scanner.chroma_noise_reduction, p.scanner.chroma_noise_radius_um), (60.0, 45.0));
+        assert_eq!(
+            (
+                p.scanner.chroma_noise_reduction,
+                p.scanner.chroma_noise_radius_um
+            ),
+            (60.0, 45.0)
+        );
         // A Python file has none: off, at the default radius.
-        let p = import(r#"{"scanner": {"lens_blur": 0.5}}"#, &data).unwrap().params;
+        let p = import(r#"{"scanner": {"lens_blur": 0.5}}"#, &data)
+            .unwrap()
+            .params;
         assert_eq!(p.scanner.chroma_noise_reduction, 0.0);
-        assert_eq!(p.scanner.chroma_noise_radius_um, RuntimeParams::default().scanner.chroma_noise_radius_um);
-        let error = import(r#"{"scanner": {"chroma_noise_reduction": "lots"}}"#, &data).unwrap_err();
+        assert_eq!(
+            p.scanner.chroma_noise_radius_um,
+            RuntimeParams::default().scanner.chroma_noise_radius_um
+        );
+        let error =
+            import(r#"{"scanner": {"chroma_noise_reduction": "lots"}}"#, &data).unwrap_err();
         assert!(error.contains("scanner.chroma_noise_reduction"), "{error}");
     }
 

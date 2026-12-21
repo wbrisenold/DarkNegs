@@ -89,7 +89,10 @@ fn scanner_lut_bounds(profile: &Profile, params: &RuntimeParams) -> ([f64; 3], [
 /// (`cmy_to_log_xyz`), not the post-`10^x`/post-matrix RGB output —
 /// interpolating the smoother log10-domain surface, for bit-identical
 /// parity with Python's LUT path.
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 fn scan_spectral_log_xyz(
     density_cmy: ImageBuf,
     channel_density: &[[f64; 3]],
@@ -226,7 +229,8 @@ pub fn chroma_denoise_params(
 ) -> Option<spektrafilm_gpu::chroma_denoise::ChromaDenoiseParams> {
     let scanner = &params.scanner;
     let pix_um = crate::stages::filming::pixel_size_um(params.camera.film_format_mm, width, height);
-    let luma = RgbColourspace::output(&params.io.output_color_space).rgb_to_xyz[1].map(|v| v as f32);
+    let luma =
+        RgbColourspace::output(&params.io.output_color_space).rgb_to_xyz[1].map(|v| v as f32);
     spektrafilm_gpu::chroma_denoise::ChromaDenoiseParams::new(
         scanner.chroma_noise_reduction,
         scanner.chroma_noise_radius_um / pix_um,
@@ -242,7 +246,15 @@ pub fn scan(
     color_ref: &crate::color_reference::ColorReference,
     gamut: &crate::gamut_compression::OutputGamutCompress,
 ) -> ImageBuf {
-    scan_tiled(density_cmy, profile, params, backend, color_ref, gamut, None)
+    scan_tiled(
+        density_cmy,
+        profile,
+        params,
+        backend,
+        color_ref,
+        gamut,
+        None,
+    )
 }
 
 pub(crate) fn scan_tiled(

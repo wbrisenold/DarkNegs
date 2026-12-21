@@ -1,5 +1,4 @@
-//! The develop workspace's left column (`NegsApp.swift`'s `EditorCanvas`,
-//! `PrintLabel.swift` and `PhotoBrowser.swift`'s `PhotoRail`): the STOCKS
+//! Develop workspace's left column: the STOCKS
 //! label over the folder's photographs, 196 wide on film, beside the print.
 //!
 //! The rail is one canvas, like the strip: only the rows near the scroll

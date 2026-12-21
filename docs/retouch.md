@@ -1,15 +1,14 @@
 # Retouch
 
-Evoto-style portrait retouching on the edited photograph: skin, blemishes,
-wrinkles, eyes, teeth, backdrop, dodge & burn and stray hair removal (beta),
-as sliders in a **Retouch** inspector tab. The canvas shows the retouch
-preview; **Export…** opens Quick Export and reruns the look at the chosen
-export size. The tab links to **Masks › Erase**, which fills a painted object
-with the same engine's inpainting model (LaMa). It stores a preview fill for
-display and the brush strokes; Export reruns the fill at export size, so a
-small erased object stays sharp. The feature runs the optional RapidRetouch engine. It is a Python
-sidecar, installed outside the Negs source tree, driven over its JSON-lines
-protocol (`open`, then `render` per slider change, and `export` for a file).
+Retouch is paused. The panel does not start previews or save edits, exports
+skip Retouch, and sidecar reads and writes discard legacy Retouch values. This
+keeps native Negs exports clear of the failing full-size TIFF conversion. The
+engine remains available to Masks › Erase.
+
+Retouch panel and export are paused. Negs does not start Retouch previews or
+exports. Legacy Retouch values are ignored on read and omitted on sidecar
+writes. Masks › Erase remains available and uses the optional RapidRetouch
+engine's inpainting model (LaMa) to rerun fills at export size.
 
 A native 1:1 port is starting in `retouch-native/`, a separate AGPL-3.0-only
 workspace. It opens JPEG and TIFF files, converts embedded ICC profiles to
@@ -46,17 +45,17 @@ Face cache, `lama/big-lama.pt`, `face_landmarker/face_landmarker.task` and
 
 ## Setup
 
-From the repo root:
+Masks › Erase can use optional engine. Retouch setup from the app is disabled.
+Install the engine from repo root only when needed for Erase:
 
 ```sh
 scripts/setup_retouch.sh
 ```
 
-It clones RapidRetouch at the pinned commit into
+The script clones RapidRetouch at the pinned commit into
 `~/.local/share/negs/retouch/RapidRetouch`, `uv sync`s the engine (CUDA when
 `nvidia-smi` exists, else CPU), and runs `prepare` for the four models. It
-needs `git`, `uv` and Python 3.12 (uv fetches it). The Retouch tab's **Set up
-Retouch** runs the same script.
+needs `git`, `uv` and Python 3.12 (uv fetches it).
 
 The app also uses `NEGS_RETOUCH_ENGINE` (an engine folder or the
 `rapidretouch-engine` binary) and, in a source checkout, `.work/RapidRetouch/engine`.
@@ -76,26 +75,20 @@ the owner accepts the previews.
 
 ## Use
 
-1. Open a photograph and edit it as usual.
-2. **Retouch** › **Open this edit**: the engine loads the developed preview
-   and renders it. The first open loads the models (about half a minute on CPU).
-3. Move the sliders. The preview re-renders when you let go; one render runs at
-   a time and the latest look waits. The look is saved with the edit.
-4. To remove an object, open **Masks**, paint over it and press **Repair ›
+1. Retouch controls are paused until native processing is ready.
+2. To remove an object, open **Masks**, paint over it and press **Repair ›
    Erase**. The engine fills the paint and the result is saved in the edit;
    Export composites it at the export size. Erase is the AI path; Heal and
    Clone need no engine.
-5. **Export…** opens Quick Export for this photograph, even when another
-   selection is active. The batch engine first develops a base at the chosen
-   size (16-bit TIFF; 8-bit when Low memory export is on), the retouch engine
-   reruns the look on it, and the chosen format, depth, colour space and
-   social frame are encoded once from that result.
+3. Native Negs export uses photo development edits. Retouch data is omitted.
 
 **Stray hair (beta)** runs the engine's `flyaways` tool plus LaMa in a second,
 one-shot process after the render. It only sees smooth backgrounds near the
 head, by design; over detailed backgrounds it leaves the strands alone.
 
-## Pro presets
+## Planned controls
+
+The controls below are unavailable while Retouch is paused.
 
 The Retouch tab has four one-click starting points modelled on the PM action
 pack: **Beauty**, **Portrait**, **Full body** and **Auto D&B**. The buttons show

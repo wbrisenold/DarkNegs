@@ -10,12 +10,14 @@
 //! last edit, on leaving the photograph and at quit.
 
 use crate::delete::{Bin, DeletePlan};
-use crate::edits::{decode_edits, encode_edits, EditDefaults, EditGroup, EditState, SavedEdits};
+use crate::edits::{EditDefaults, EditGroup, EditState, SavedEdits, decode_edits, encode_edits};
 use crate::filter::{Filter, FilterCounts};
 use crate::folder::{self, PhotoFile};
-use crate::item::{file_name, flag_text, items_of, rating_text, Item, Summary};
+use crate::item::{Item, Summary, file_name, flag_text, items_of, rating_text};
 use crate::json::Json;
-use crate::sidecar::{self, removing_variant, Flag, Patch, Sidecar, Tables, LATEST_DEFAULTS, SCHEMA};
+use crate::sidecar::{
+    self, Flag, LATEST_DEFAULTS, Patch, SCHEMA, Sidecar, Tables, removing_variant,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -136,7 +138,11 @@ fn trace(action: &str, photo: &Path, variant: &str, detail: impl FnOnce() -> Str
     if !*ON.get_or_init(|| std::env::var_os("NEGS_SIDECAR_TRACE").is_some()) {
         return;
     }
-    eprintln!("negs-sidecar {action} {} [{variant}] {}", photo.display(), detail());
+    eprintln!(
+        "negs-sidecar {action} {} [{variant}] {}",
+        photo.display(),
+        detail()
+    );
 }
 
 /// The values stored edits keep, for the trace.
@@ -202,11 +208,18 @@ enum StepKind {
     /// Paste, Reset, Duplicate: the files as they were.
     Sidecars,
     /// Files moved to the bin, and duplicates removed from sidecars.
-    Delete { plan: DeletePlan, moves: Vec<(PathBuf, PathBuf)>, reopen: Option<Item> },
+    Delete {
+        plan: DeletePlan,
+        moves: Vec<(PathBuf, PathBuf)>,
+        reopen: Option<Item>,
+    },
     /// Redo of a delete: the same plan again, for the files Undo put back:
     /// their path, size and modification second, so a file that took one's
     /// place is not deleted in its stead.
-    Redelete { plan: DeletePlan, restored: Vec<(PathBuf, u64, i64)> },
+    Redelete {
+        plan: DeletePlan,
+        restored: Vec<(PathBuf, u64, i64)>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -250,10 +263,18 @@ impl Recorder {
     }
 
     fn finish(self) -> Vec<FileChange> {
-        self.before.into_iter().filter_map(|(photo, before, before_backup)| {
+        self.before
+            .into_iter()
+            .filter_map(|(photo, before, before_backup)| {
                 let after = sidecar::read_bytes(&photo).ok().flatten();
                 let after_backup = std::fs::read(sidecar::backup_path(&photo)).ok();
-                (before != after || before_backup != after_backup).then_some(FileChange { photo, before, after, before_backup, after_backup })
+                (before != after || before_backup != after_backup).then_some(FileChange {
+                    photo,
+                    before,
+                    after,
+                    before_backup,
+                    after_backup,
+                })
             })
             .collect()
     }
@@ -267,7 +288,11 @@ impl Ids {
         let seed = seed.unwrap_or_else(|| {
             use std::hash::{BuildHasher, Hasher};
             let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+            hasher.write_u128(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos()),
+            );
             hasher.write_u32(std::process::id());
             hasher.finish()
         });
@@ -295,7 +320,10 @@ struct Stamp {
 
 impl Stamp {
     fn of(file: &PhotoFile) -> Stamp {
-        Stamp { modified: file.modified, size: file.size }
+        Stamp {
+            modified: file.modified,
+            size: file.size,
+        }
     }
 }
 
@@ -346,7 +374,9 @@ pub struct Library {
 
 impl std::fmt::Debug for Library {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Library").field("folder", &self.folder).finish_non_exhaustive()
+        f.debug_struct("Library")
+            .field("folder", &self.folder)
+            .finish_non_exhaustive()
     }
 }
 
@@ -421,7 +451,12 @@ impl Library {
     /// `IMG_0412.CR3`, or `IMG_0412.CR3 (2)` for its first duplicate.
     pub fn name(&self, item: &Item) -> String {
         let name = item.file_name();
-        match item.variant.as_ref().and_then(|id| self.duplicates.get(&item.photo)?.iter().position(|d| d == id)) {
+        match item.variant.as_ref().and_then(|id| {
+            self.duplicates
+                .get(&item.photo)?
+                .iter()
+                .position(|d| d == id)
+        }) {
             Some(index) => format!("{name} ({})", index + 2),
             None => name,
         }
@@ -454,18 +489,33 @@ impl Library {
             return None;
         }
         let found = sidecar::read(&item.photo).ok()??;
-        let chosen = item.variant.as_deref().and_then(|id| found.variant(id)).or(found.variants.first())?;
+        let chosen = item
+            .variant
+            .as_deref()
+            .and_then(|id| found.variant(id))
+            .or(found.variants.first())?;
         let table = self.tables.get(found.defaults_version).ok()?;
         let saved = decode_edits(chosen.edits.as_ref()?, &table).ok()?;
         let mut state = self.defaults.restored(&saved.state);
         let d = &self.defaults;
         if !d.films.is_empty() && !d.films.contains_key(&state.film) {
-            let shown = if d.films.contains_key(&d.table_film) { d.table_film.clone() } else { d.films.keys().next().cloned().unwrap_or_default() };
-            state.params.set_at("io.scan_film", Json::Bool(d.films.get(&shown).copied().unwrap_or(false)));
+            let shown = if d.films.contains_key(&d.table_film) {
+                d.table_film.clone()
+            } else {
+                d.films.keys().next().cloned().unwrap_or_default()
+            };
+            state.params.set_at(
+                "io.scan_film",
+                Json::Bool(d.films.get(&shown).copied().unwrap_or(false)),
+            );
             state.film = shown;
         }
         if !d.papers.is_empty() && !d.papers.contains(&state.paper) {
-            state.paper = if d.papers.contains(&d.table_paper) { d.table_paper.clone() } else { d.papers.iter().next().cloned().unwrap_or_default() };
+            state.paper = if d.papers.contains(&d.table_paper) {
+                d.table_paper.clone()
+            } else {
+                d.papers.iter().next().cloned().unwrap_or_default()
+            };
         }
         Some((state, saved.match_solved))
     }
@@ -496,15 +546,24 @@ impl Library {
             Err(problem) => return Err(problem.message(&name)),
         };
         let chosen = match item.variant.as_deref() {
-            Some(id) => found.variant(id).ok_or_else(|| format!("“{name}” no longer has the duplicate this export asked for."))?,
+            Some(id) => found.variant(id).ok_or_else(|| {
+                format!("“{name}” no longer has the duplicate this export asked for.")
+            })?,
             None => match found.variants.first() {
                 Some(first) => first,
                 None => return Ok(None),
             },
         };
-        let Some(edits) = chosen.edits.as_ref() else { return Ok(None) };
-        let table = self.tables.get(found.defaults_version).map_err(|_| format!("“{name}” has edits from a newer Negs."))?;
-        let saved = decode_edits(edits, &table).map_err(|error| format!("“{name}” has edits this version of Negs can’t read ({error})."))?;
+        let Some(edits) = chosen.edits.as_ref() else {
+            return Ok(None);
+        };
+        let table = self
+            .tables
+            .get(found.defaults_version)
+            .map_err(|_| format!("“{name}” has edits from a newer Negs."))?;
+        let saved = decode_edits(edits, &table).map_err(|error| {
+            format!("“{name}” has edits this version of Negs can’t read ({error}).")
+        })?;
         let state = self.defaults.restored(&saved.state);
         let d = &self.defaults;
         let mut missing = vec![];
@@ -515,7 +574,12 @@ impl Library {
             missing.push(format!("the paper “{}”", state.paper));
         }
         let look = crate::thumbnail::look(edits, found.defaults_version);
-        Ok(Some(ExportEdits { state, match_solved: saved.match_solved, missing, look }))
+        Ok(Some(ExportEdits {
+            state,
+            match_solved: saved.match_solved,
+            missing,
+            look,
+        }))
     }
 
     /// Stores a brightness match a batch solved for `item`'s stored edits, as
@@ -523,18 +587,42 @@ impl Library {
     /// was solved for (look is `look`), never for the open photograph, whose
     /// state is saved. No undo step. True if the sidecar was written.
     pub fn store_solved_match(&mut self, item: &Item, look: &str, state: &EditState) -> bool {
-        if !self.sidecars || self.open.as_ref().is_some_and(|o| o.item == *item) || Self::read_only_photo(&item.photo) {
+        if !self.sidecars
+            || self.open.as_ref().is_some_and(|o| o.item == *item)
+            || Self::read_only_photo(&item.photo)
+        {
             return false;
         }
-        let Ok(Some(found)) = sidecar::read(&item.photo) else { return false };
-        let Some(variant) = item.variant.as_deref().and_then(|id| found.variant(id)).or(found.variants.first()) else { return false };
-        if variant.edits.as_ref().map(|e| crate::thumbnail::look(e, found.defaults_version)).as_deref() != Some(look) {
+        let Ok(Some(found)) = sidecar::read(&item.photo) else {
+            return false;
+        };
+        let Some(variant) = item
+            .variant
+            .as_deref()
+            .and_then(|id| found.variant(id))
+            .or(found.variants.first())
+        else {
+            return false;
+        };
+        if variant
+            .edits
+            .as_ref()
+            .map(|e| crate::thumbnail::look(e, found.defaults_version))
+            .as_deref()
+            != Some(look)
+        {
             return false;
         }
-        if !state.brightness_match.as_ref().is_some_and(|m| m.ev.is_some() && m.solved) {
+        if !state
+            .brightness_match
+            .as_ref()
+            .is_some_and(|m| m.ev.is_some() && m.solved)
+        {
             return false;
         }
-        let Ok(table) = self.tables.get(found.defaults_version) else { return false };
+        let Ok(table) = self.tables.get(found.defaults_version) else {
+            return false;
+        };
         let patch = Patch {
             primary: item.variant.is_none(),
             edits: Some(Some(encode_edits(state, true, &table))),
@@ -601,12 +689,16 @@ impl Library {
     /// How many photographs each filter choice would show, under the other
     /// choices as they are.
     pub fn filter_counts(&self) -> FilterCounts {
-        self.filter.counts(self.items().into_iter().map(|item| self.summary(&item)))
+        self.filter
+            .counts(self.items().into_iter().map(|item| self.summary(&item)))
     }
 
     /// How many photographs `filter` would show now.
     pub fn filter_count(&self, filter: &Filter) -> usize {
-        self.items().into_iter().filter(|item| filter.includes(&self.summary(item))).count()
+        self.items()
+            .into_iter()
+            .filter(|item| filter.includes(&self.summary(item)))
+            .count()
     }
 
     /// What strip and grid show: what the filter lets through, always
@@ -616,13 +708,19 @@ impl Library {
         if !self.filter.active() {
             return items;
         }
-        items.into_iter().filter(|i| Some(i) == current || self.filter.includes(&self.summary(i))).collect()
+        items
+            .into_iter()
+            .filter(|i| Some(i) == current || self.filter.includes(&self.summary(i)))
+            .collect()
     }
 
     /// Folder's rejected photographs and duplicates, filtered or not: what
     /// Delete Rejected Photographs deletes.
     pub fn rejected(&self) -> Vec<Item> {
-        self.items().into_iter().filter(|i| self.summary(i).flag == Some(Flag::Reject)).collect()
+        self.items()
+            .into_iter()
+            .filter(|i| self.summary(i).flag == Some(Flag::Reject))
+            .collect()
     }
 
     /// Defaults and settings the library restores edits against.
@@ -663,8 +761,13 @@ impl Library {
     /// without edits of its own follows a new film or paper, without undo
     /// (`followNewPhotoStocks`): `open_changed` then.
     pub fn set_defaults(&mut self, defaults: EditDefaults) -> Outcome {
-        let stocks_changed = (defaults.new_photo_film.as_str(), defaults.new_photo_paper.as_str())
-            != (self.defaults.new_photo_film.as_str(), self.defaults.new_photo_paper.as_str());
+        let stocks_changed = (
+            defaults.new_photo_film.as_str(),
+            defaults.new_photo_paper.as_str(),
+        ) != (
+            self.defaults.new_photo_film.as_str(),
+            self.defaults.new_photo_paper.as_str(),
+        );
         self.defaults = defaults;
         let mut outcome = Outcome::default();
         if !stocks_changed {
@@ -675,10 +778,15 @@ impl Library {
             let mut next = edits.clone();
             next.film.clone_from(&defaults.new_photo_film);
             next.paper.clone_from(&defaults.new_photo_paper);
-            next.params.set_at("io.scan_film", Json::Bool(defaults.films.get(&next.film).copied().unwrap_or(false)));
+            next.params.set_at(
+                "io.scan_film",
+                Json::Bool(defaults.films.get(&next.film).copied().unwrap_or(false)),
+            );
             next
         };
-        let Some(open) = self.open.as_mut() else { return outcome };
+        let Some(open) = self.open.as_mut() else {
+            return outcome;
+        };
         if open.edited_when_opened || open.unreadable.is_some() {
             return outcome;
         }
@@ -696,7 +804,10 @@ impl Library {
     }
 
     /// Settings › Show camera JPEGs separately (off pairs them).
-    #[expect(clippy::fn_params_excessive_bools, reason = "single setting flag matches preference")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single setting flag matches preference"
+    )]
     pub fn set_pairing(&mut self, pairing: bool) {
         if pairing != self.pairing {
             self.pairing = pairing;
@@ -705,7 +816,10 @@ impl Library {
     }
 
     /// Settings › Save ratings and edits next to photos.
-    #[expect(clippy::fn_params_excessive_bools, reason = "single setting flag matches preference")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single setting flag matches preference"
+    )]
     pub fn set_sidecars(&mut self, on: bool) {
         if on != self.sidecars {
             self.sidecars = on;
@@ -725,7 +839,10 @@ impl Library {
     /// open photograph's is one of them, its edits come from the file when none
     /// of the user's are unsaved and it's not `interacting` (slider drag, crop):
     /// `open_changed` then.
-    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the user is mid-edit")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single flag says whether the user is mid-edit"
+    )]
     pub fn refresh(&mut self, interacting: bool) -> (Vec<PathBuf>, Outcome) {
         let mut outcome = Outcome::default();
         let listing = match folder::listing(&self.folder, self.pairing) {
@@ -737,7 +854,12 @@ impl Library {
         };
         self.failed = None;
         self.files = listing.photos;
-        self.file_index = self.files.iter().enumerate().map(|(i, f)| (f.path.clone(), i)).collect();
+        self.file_index = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.clone(), i))
+            .collect();
         self.companions = listing.companions;
         self.read_only = !can_write(&self.folder);
         let present: HashSet<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
@@ -771,8 +893,15 @@ impl Library {
     /// only the named `.negs` files are read again, matched by file name. Lists
     /// nothing, so a save costs no folder walk. Returns photographs whose
     /// sidecars changed; `open_changed` when the open one did.
-    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the user is mid-edit")]
-    pub fn sidecars_changed(&mut self, names: &[String], interacting: bool) -> (Vec<PathBuf>, Outcome) {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single flag says whether the user is mid-edit"
+    )]
+    pub fn sidecars_changed(
+        &mut self,
+        names: &[String],
+        interacting: bool,
+    ) -> (Vec<PathBuf>, Outcome) {
         let mut outcome = Outcome::default();
         if !self.sidecars || names.is_empty() {
             return (Vec::new(), outcome);
@@ -812,9 +941,19 @@ impl Library {
         self.sidecar_files.insert(photo.to_path_buf(), stamp);
         let read: Vec<(Item, Summary, Option<String>)> = match sidecar::read(photo) {
             Ok(found) => items_of(photo, found.as_ref()),
-            Err(problem) => vec![(Item::photo(photo), Summary { problem: Some(problem.message(&file_name(photo))), ..Summary::default() }, None)],
+            Err(problem) => vec![(
+                Item::photo(photo),
+                Summary {
+                    problem: Some(problem.message(&file_name(photo))),
+                    ..Summary::default()
+                },
+                None,
+            )],
         };
-        let ids: Vec<String> = read.iter().filter_map(|(i, _, _)| i.variant.clone()).collect();
+        let ids: Vec<String> = read
+            .iter()
+            .filter_map(|(i, _, _)| i.variant.clone())
+            .collect();
         for gone in self.duplicates.get(photo).cloned().unwrap_or_default() {
             if !ids.contains(&gone) {
                 let item = Item::duplicate(photo, gone);
@@ -851,7 +990,9 @@ impl Library {
     /// The open photograph has edits its sidecar keeps: saved before, or
     /// made since it opened.
     pub fn open_edited(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.edited_when_opened || o.write_failed.is_some() || o.state.user_edits() != o.opened)
+        self.open.as_ref().is_some_and(|o| {
+            o.edited_when_opened || o.write_failed.is_some() || o.state.user_edits() != o.opened
+        })
     }
 
     /// Opens `item`: saves the previously open photograph first, remembered for
@@ -898,19 +1039,27 @@ impl Library {
     /// a failed write. A read problem is never written; a failed write is
     /// tried again by `save`.
     pub fn open_blocked(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.unreadable.is_some() || open.write_failed.is_some())
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.unreadable.is_some() || open.write_failed.is_some())
     }
 
     /// Why the open photograph isn't saved: its sidecar can't be read, or the
     /// last write failed.
     pub fn open_problem(&self) -> Option<String> {
-        self.open.as_ref().and_then(|open| open.unreadable.clone().or_else(|| open.write_failed.clone()))
+        self.open.as_ref().and_then(|open| {
+            open.unreadable
+                .clone()
+                .or_else(|| open.write_failed.clone())
+        })
     }
 
     /// Whether `save` would write: the open photograph has edits its
     /// sidecar doesn't have yet.
     pub fn unsaved(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.unreadable.is_none() && self.edits_to_send(o).is_some())
+        self.open
+            .as_ref()
+            .is_some_and(|o| o.unreadable.is_none() && self.edits_to_send(o).is_some())
     }
 
     /// Writes the open photograph's edits if changed: 250 ms after the last
@@ -924,7 +1073,9 @@ impl Library {
         if !self.sidecars {
             return Ok(());
         }
-        let Some(open) = &self.open else { return Ok(()) };
+        let Some(open) = &self.open else {
+            return Ok(());
+        };
         if open.unreadable.is_some() {
             return Ok(());
         }
@@ -963,10 +1114,17 @@ impl Library {
     /// The edits the open photograph's sidecar would be sent now: once the
     /// user has edited it, or always if it had edits (`None` inside removes
     /// them). `None` when nothing changed (`sidecarEditsToSend`).
-    #[expect(clippy::option_option, reason = "outer None means unchanged, Some(None) removes edits, Some(Some) writes")]
+    #[expect(
+        clippy::option_option,
+        reason = "outer None means unchanged, Some(None) removes edits, Some(Some) writes"
+    )]
     fn edits_to_send(&self, open: &Open) -> Option<Option<Json>> {
         let edited = open.state.user_edits() != open.opened;
-        let edits = if edited || open.edited_when_opened { Some(self.stored_edits(&open.state, open)?) } else { None };
+        let edits = if edited || open.edited_when_opened {
+            Some(self.stored_edits(&open.state, open)?)
+        } else {
+            None
+        };
         (edits != open.written).then_some(edits)
     }
 
@@ -984,7 +1142,10 @@ impl Library {
         {
             saved.paper.clone_from(name);
         }
-        let solved = state.brightness_match.as_ref().is_some_and(|m| m.ev.is_some() && m.solved);
+        let solved = state
+            .brightness_match
+            .as_ref()
+            .is_some_and(|m| m.ev.is_some() && m.solved);
         Some(encode_edits(&saved, solved, &table))
     }
 
@@ -1014,13 +1175,22 @@ impl Library {
         };
         restore.exists = true;
         restore.defaults_version = found.defaults_version;
-        let Some(chosen) = variant.and_then(|id| found.variant(id)).or(found.variants.first()) else { return restore };
+        let Some(chosen) = variant
+            .and_then(|id| found.variant(id))
+            .or(found.variants.first())
+        else {
+            return restore;
+        };
         restore.variant.clone_from(&chosen.id);
         restore.new_variant = false;
         restore.rating = chosen.rating;
         restore.flag = chosen.flag;
         if let Some(edits) = &chosen.edits {
-            let decoded = self.tables.get(found.defaults_version).map_err(crate::sidecar::Problem::Unreadable).and_then(|t| decode_edits(edits, &t));
+            let decoded = self
+                .tables
+                .get(found.defaults_version)
+                .map_err(crate::sidecar::Problem::Unreadable)
+                .and_then(|t| decode_edits(edits, &t));
             match decoded {
                 Ok(saved) => restore.edits = Some(saved),
                 Err(problem) => {
@@ -1043,22 +1213,46 @@ impl Library {
                 let d = &self.defaults;
                 // A film or paper this version lacks falls back to the table's.
                 if !d.films.is_empty() && !d.films.contains_key(&restored.film) {
-                    let shown = if d.films.contains_key(&d.table_film) { d.table_film.clone() } else { d.films.keys().next().cloned().unwrap_or_default() };
+                    let shown = if d.films.contains_key(&d.table_film) {
+                        d.table_film.clone()
+                    } else {
+                        d.films.keys().next().cloned().unwrap_or_default()
+                    };
                     missing_film = Some((restored.film.clone(), shown.clone()));
-                    restored.params.set_at("io.scan_film", Json::Bool(d.films.get(&shown).copied().unwrap_or(false)));
+                    restored.params.set_at(
+                        "io.scan_film",
+                        Json::Bool(d.films.get(&shown).copied().unwrap_or(false)),
+                    );
                     restored.film = shown;
                 }
                 if !d.papers.is_empty() && !d.papers.contains(&restored.paper) {
-                    let shown = if d.papers.contains(&d.table_paper) { d.table_paper.clone() } else { d.papers.iter().next().cloned().unwrap_or_default() };
+                    let shown = if d.papers.contains(&d.table_paper) {
+                        d.table_paper.clone()
+                    } else {
+                        d.papers.iter().next().cloned().unwrap_or_default()
+                    };
                     missing_paper = Some((restored.paper.clone(), shown.clone()));
                     restored.paper = shown;
                 }
                 if missing_film.is_some() || missing_paper.is_some() {
-                    let names: Vec<String> = [missing_film.as_ref().map(|(s, _)| format!("the film “{s}”")), missing_paper.as_ref().map(|(s, _)| format!("the paper “{s}”"))]
-                        .into_iter()
-                        .flatten()
-                        .collect();
-                    let shown: Vec<String> = [missing_film.as_ref().map(|(_, s)| s.clone()), missing_paper.as_ref().map(|(_, s)| s.clone())].into_iter().flatten().collect();
+                    let names: Vec<String> = [
+                        missing_film
+                            .as_ref()
+                            .map(|(s, _)| format!("the film “{s}”")),
+                        missing_paper
+                            .as_ref()
+                            .map(|(s, _)| format!("the paper “{s}”")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    let shown: Vec<String> = [
+                        missing_film.as_ref().map(|(_, s)| s.clone()),
+                        missing_paper.as_ref().map(|(_, s)| s.clone()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
                     problem = Some(format!(
                         "{} was edited with {}, which this version of Negs doesn’t have. It shows {} instead, and keeps the saved choice unless you pick another.",
                         item.file_name(),
@@ -1093,9 +1287,18 @@ impl Library {
         if open.edited_when_opened && open.unreadable.is_none() {
             open.written = self.stored_edits(&state, &open);
         }
-        trace("read", &open.item.photo, &open.variant, || match &open.unreadable {
-            Some(reason) => format!("bytes={} edits=0 reason={reason}", sidecar_bytes(&open.item.photo)),
-            None => format!("bytes={} edits={}", sidecar_bytes(&open.item.photo), edit_count(open.written.as_ref())),
+        trace("read", &open.item.photo, &open.variant, || {
+            match &open.unreadable {
+                Some(reason) => format!(
+                    "bytes={} edits=0 reason={reason}",
+                    sidecar_bytes(&open.item.photo)
+                ),
+                None => format!(
+                    "bytes={} edits={}",
+                    sidecar_bytes(&open.item.photo),
+                    edit_count(open.written.as_ref())
+                ),
+            }
         });
         self.open = Some(open);
         Opened { state, problem }
@@ -1103,20 +1306,30 @@ impl Library {
 
     /// Another app changed the open photograph's sidecar. Newer edits replace
     /// these only if they're all saved (`sidecarChangedOnDisk`).
-    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the user is mid-edit")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single flag says whether the user is mid-edit"
+    )]
     fn sidecar_changed_on_disk(&mut self, interacting: bool) -> Outcome {
         let mut outcome = Outcome::default();
-        let Some(open) = self.open.clone() else { return outcome };
+        let Some(open) = self.open.clone() else {
+            return outcome;
+        };
         if open.unreadable.is_some() {
             return outcome;
         }
         let restore = self.restore(&open.item.photo, open.item.variant.as_deref());
-        let Some(current) = self.open.as_mut() else { return outcome };
+        let Some(current) = self.open.as_mut() else {
+            return outcome;
+        };
         if let Some(problem) = &restore.problem {
             // Never written over now.
             current.unreadable = Some(problem.clone());
             trace("read", &open.item.photo, &open.variant, || {
-                format!("bytes={} edits=0 reason={problem}", sidecar_bytes(&open.item.photo))
+                format!(
+                    "bytes={} edits=0 reason={problem}",
+                    sidecar_bytes(&open.item.photo)
+                )
             });
             return outcome;
         }
@@ -1124,9 +1337,19 @@ impl Library {
             current.variant.clone_from(&restore.variant);
             current.variant_is_new = false;
         }
-        let ours = open.written.as_ref().and_then(|w| self.tables.get(open.defaults_version).ok().and_then(|t| decode_edits(w, &t).ok()));
-        let Some(open) = self.open.clone() else { return outcome };
-        if (restore.edits == ours && restore.defaults_version == open.defaults_version) || interacting || self.edits_to_send(&open).is_some() {
+        let ours = open.written.as_ref().and_then(|w| {
+            self.tables
+                .get(open.defaults_version)
+                .ok()
+                .and_then(|t| decode_edits(w, &t).ok())
+        });
+        let Some(open) = self.open.clone() else {
+            return outcome;
+        };
+        if (restore.edits == ours && restore.defaults_version == open.defaults_version)
+            || interacting
+            || self.edits_to_send(&open).is_some()
+        {
             return outcome;
         }
         if open.item.variant.is_some() && restore.new_variant {
@@ -1148,7 +1371,9 @@ impl Library {
     /// it once nothing is left. Nothing written when nothing changes.
     fn write(photo: &Path, patch: &Patch) -> Result<(), String> {
         let raw = sidecar::read_raw(photo).map_err(|p| p.message(&file_name(photo)))?;
-        let next = patch.applied(raw.as_ref()).map_err(|p| p.message(&file_name(photo)))?;
+        let next = patch
+            .applied(raw.as_ref())
+            .map_err(|p| p.message(&file_name(photo)))?;
         if next == raw && raw.is_some() == sidecar::sidecar_path(photo).exists() {
             return Ok(());
         }
@@ -1156,9 +1381,12 @@ impl Library {
         if result.is_ok() {
             let removed = patch.edits.as_ref().is_some_and(Option::is_none);
             let count = edit_count(patch.edits.as_ref().and_then(Option::as_ref));
-            trace(if removed { "remove" } else { "write" }, photo, &patch.variant, || {
-                format!("bytes={} edits={count}", sidecar_bytes(photo))
-            });
+            trace(
+                if removed { "remove" } else { "write" },
+                photo,
+                &patch.variant,
+                || format!("bytes={} edits={count}", sidecar_bytes(photo)),
+            );
         }
         result
     }
@@ -1166,17 +1394,26 @@ impl Library {
     /// Write failed: library shows what the file keeps, the next save tries
     /// again, and the folder's problem is said once (`sidecarFailed`).
     fn failed_write(&mut self, photo: &Path, reason: &str, outcome: &mut Outcome) {
-        let variant = self.open.as_ref().filter(|o| o.item.photo == photo).map_or_else(String::new, |o| o.variant.clone());
+        let variant = self
+            .open
+            .as_ref()
+            .filter(|o| o.item.photo == photo)
+            .map_or_else(String::new, |o| o.variant.clone());
         if let Some(open) = &mut self.open
             && open.item.photo == photo
         {
             open.write_failed = Some(reason.to_string());
         }
-        trace("refused", photo, &variant, || format!("bytes=0 edits=0 reason={reason}"));
+        trace("refused", photo, &variant, || {
+            format!("bytes=0 edits=0 reason={reason}")
+        });
         self.reload(photo);
         let folder = photo.parent().unwrap_or(Path::new("")).to_path_buf();
         if self.unwritable.insert(folder.clone()) && outcome.error.is_none() {
-            outcome.error = Some(format!("Edits to photographs in “{}” can’t be saved beside them: {reason}", file_name(&folder)));
+            outcome.error = Some(format!(
+                "Edits to photographs in “{}” can’t be saved beside them: {reason}",
+                file_name(&folder)
+            ));
         }
     }
 
@@ -1190,18 +1427,40 @@ impl Library {
     /// Rates `items`, 0 (none) to 5 stars.
     pub fn set_rating(&mut self, items: &[Item], stars: i64) -> Outcome {
         let stars = u8::try_from(stars.clamp(0, 5)).unwrap_or(0);
-        self.change_summaries("Rating", None, items, |s| s.rating = stars, |s| rating_text(s.rating))
+        self.change_summaries(
+            "Rating",
+            None,
+            items,
+            |s| s.rating = stars,
+            |s| rating_text(s.rating),
+        )
     }
 
     /// Raises or lowers the rating of `items` (] and [).
     pub fn change_rating(&mut self, items: &[Item], by: i64) -> Outcome {
-        let many = if by > 0 { "Rating Raised" } else { "Rating Lowered" };
-        self.change_summaries("Rating", Some(many), items, |s| s.rating = u8::try_from((i64::from(s.rating) + by).clamp(0, 5)).unwrap_or(0), |s| rating_text(s.rating))
+        let many = if by > 0 {
+            "Rating Raised"
+        } else {
+            "Rating Lowered"
+        };
+        self.change_summaries(
+            "Rating",
+            Some(many),
+            items,
+            |s| s.rating = u8::try_from((i64::from(s.rating) + by).clamp(0, 5)).unwrap_or(0),
+            |s| rating_text(s.rating),
+        )
     }
 
     /// Sets the flag (or clears it) on `items`.
     pub fn set_flag(&mut self, items: &[Item], flag: Option<Flag>) -> Outcome {
-        self.change_summaries("Flag", None, items, |s| s.flag = flag, |s| flag_text(s.flag).to_string())
+        self.change_summaries(
+            "Flag",
+            None,
+            items,
+            |s| s.flag = flag,
+            |s| flag_text(s.flag).to_string(),
+        )
     }
 
     /// `many` is the note for several photographs, when the note would
@@ -1242,11 +1501,23 @@ impl Library {
                 self.reload_keeping_unsaved(&photo);
             }
         }
-        let text = if items.len() == 1 { note(&last) } else { many.map_or_else(|| note(&last), str::to_string) };
-        outcome.note = Some(Note { text, detail: unsaved, count: items.len() });
+        let text = if items.len() == 1 {
+            note(&last)
+        } else {
+            many.map_or_else(|| note(&last), str::to_string)
+        };
+        outcome.note = Some(Note {
+            text,
+            detail: unsaved,
+            count: items.len(),
+        });
         if !befores.is_empty() {
             let files = recorder.finish();
-            self.push(Step { action: action.into(), kind: StepKind::Summaries(befores), files });
+            self.push(Step {
+                action: action.into(),
+                kind: StepKind::Summaries(befores),
+                files,
+            });
         }
         outcome
     }
@@ -1267,7 +1538,13 @@ impl Library {
     /// Writes a rating or flag change to `item`'s sidecar; why not, if not. The
     /// open photograph's goes to its variant; another's to its file's first
     /// variant, or a new one if it has no file (`saveLibraryChange`).
-    fn save_summary(&mut self, before: &Summary, after: &Summary, item: &Item, outcome: &mut Outcome) -> Result<(), String> {
+    fn save_summary(
+        &mut self,
+        before: &Summary,
+        after: &Summary,
+        item: &Item,
+        outcome: &mut Outcome,
+    ) -> Result<(), String> {
         if !self.sidecars {
             return Err("Not saved: Settings › Save ratings and edits is off".into());
         }
@@ -1281,7 +1558,12 @@ impl Library {
             if Self::read_only_photo(&photo) {
                 return Err("Not saved: the folder is read-only".into());
             }
-            Patch { primary: open.variant_is_new || open.item.variant.is_none(), rating, flag, ..Patch::new(&open.variant, open.defaults_version, &self.app) }
+            Patch {
+                primary: open.variant_is_new || open.item.variant.is_none(),
+                rating,
+                flag,
+                ..Patch::new(&open.variant, open.defaults_version, &self.app)
+            }
         } else {
             if before.problem.is_some() {
                 return Err("Not saved: its .negs file can’t be changed".into());
@@ -1290,7 +1572,12 @@ impl Library {
                 return Err("Not saved: the folder is read-only".into());
             }
             let variant = item.variant.clone().unwrap_or_else(|| self.ids.next());
-            Patch { primary: item.variant.is_none(), rating, flag, ..Patch::new(variant, LATEST_DEFAULTS, &self.app) }
+            Patch {
+                primary: item.variant.is_none(),
+                rating,
+                flag,
+                ..Patch::new(variant, LATEST_DEFAULTS, &self.app)
+            }
         };
         if let Err(reason) = Self::write(&photo, &patch) {
             self.failed_write(&photo, &reason, outcome);
@@ -1323,45 +1610,100 @@ impl Library {
     /// plain Copy Edits).
     pub fn copy_edits(&mut self, item: &Item, groups: BTreeSet<EditGroup>) -> Outcome {
         let note = match self.user_edits_of(item) {
-            None => Note { text: "Edits Not Copied".into(), detail: Some("Its .negs file can’t be read".into()), count: 1 },
+            None => Note {
+                text: "Edits Not Copied".into(),
+                detail: Some("Its .negs file can’t be read".into()),
+                count: 1,
+            },
             Some((state, edited)) => {
-                self.copied = Some(CopiedEdits { state, groups, edited });
-                Note { text: "Edits Copied".into(), detail: None, count: 1 }
+                self.copied = Some(CopiedEdits {
+                    state,
+                    groups,
+                    edited,
+                });
+                Note {
+                    text: "Edits Copied".into(),
+                    detail: None,
+                    count: 1,
+                }
             }
         };
-        Outcome { note: Some(note), ..Outcome::default() }
+        Outcome {
+            note: Some(note),
+            ..Outcome::default()
+        }
     }
 
     /// Paste Edits onto `items`, as one undo step.
     pub fn paste_edits(&mut self, items: &[Item]) -> Outcome {
-        let Some(copied) = self.copied.clone() else { return Outcome::default() };
+        let Some(copied) = self.copied.clone() else {
+            return Outcome::default();
+        };
         let from_unedited = (!copied.edited).then(|| copied.groups.clone());
-        self.change_edits(items, "Paste Edits", "Edits Pasted", false, from_unedited.as_ref(), |_, target| EditGroup::merge(&copied.groups, &copied.state, target))
+        self.change_edits(
+            items,
+            "Paste Edits",
+            "Edits Pasted",
+            false,
+            from_unedited.as_ref(),
+            |_, target| EditGroup::merge(&copied.groups, &copied.state, target),
+        )
     }
 
     /// Pastes a look kept for the Wedding Pass onto `items`, as a Copy Edits
     /// of that look would. One undo step.
-    pub fn paste_edits_from(&mut self, items: &[Item], state: EditState, groups: BTreeSet<EditGroup>) -> Outcome {
-        self.copied = Some(CopiedEdits { state: state.into_user_edits(), groups, edited: true });
+    pub fn paste_edits_from(
+        &mut self,
+        items: &[Item],
+        state: EditState,
+        groups: BTreeSet<EditGroup>,
+    ) -> Outcome {
+        self.copied = Some(CopiedEdits {
+            state: state.into_user_edits(),
+            groups,
+            edited: true,
+        });
         self.paste_edits(items)
     }
 
     /// Applies the last photograph left with edits, no copy step.
     pub fn paste_from_previous(&mut self, items: &[Item]) -> Outcome {
-        let Some(previous) = self.previous.clone() else { return Outcome::default() };
-        self.change_edits(items, "Paste from Previous", "Edits Pasted", false, None, |_, target| EditGroup::merge(&EditGroup::standard(), &previous, target))
+        let Some(previous) = self.previous.clone() else {
+            return Outcome::default();
+        };
+        self.change_edits(
+            items,
+            "Paste from Previous",
+            "Edits Pasted",
+            false,
+            None,
+            |_, target| EditGroup::merge(&EditGroup::standard(), &previous, target),
+        )
     }
 
     /// Removes the edits of `items`, crop and rotation included: they are
     /// as if never edited. Ratings and flags stay.
     pub fn reset_edits(&mut self, items: &[Item]) -> Outcome {
-        self.change_edits(items, "Reset Edits", "Edits Reset", true, None, |_, target| target.clone())
+        self.change_edits(
+            items,
+            "Reset Edits",
+            "Edits Reset",
+            true,
+            None,
+            |_, target| target.clone(),
+        )
     }
 
     /// Changes each of `items`' edits by `transform` as one undo step
     /// (`changeEdits`): the open one in place, the others in their
     /// sidecars. Use for whole roll prints them all as frames of one roll.
-    pub fn change_each_edit(&mut self, items: &[Item], action: &str, note: &str, transform: impl Fn(&Item, &EditState) -> EditState) -> Outcome {
+    pub fn change_each_edit(
+        &mut self,
+        items: &[Item],
+        action: &str,
+        note: &str,
+        transform: impl Fn(&Item, &EditState) -> EditState,
+    ) -> Outcome {
         self.change_edits(items, action, note, false, None, transform)
     }
 
@@ -1393,8 +1735,14 @@ impl Library {
     /// others in their sidecars. `from_unedited`: groups pasted from a
     /// photograph without edits, which leave an unedited one as is and one
     /// whose edits were all in them without any (`changeEdits`).
-    #[expect(clippy::fn_params_excessive_bools, reason = "single reset flag selects defaults over transform")]
-    #[expect(clippy::too_many_lines, reason = "single transaction loop keeps sidecar writes and undo in one place")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single reset flag selects defaults over transform"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single transaction loop keeps sidecar writes and undo in one place"
+    )]
     fn change_edits(
         &mut self,
         items: &[Item],
@@ -1412,12 +1760,23 @@ impl Library {
         if !self.sidecars {
             // Nothing is saved per photograph: only the open one changes.
             if let Some(open) = self.open.as_mut().filter(|o| items.contains(&o.item)) {
-                let next = if reset { self.defaults.new_photo_state(&open.state) } else { transform(&open.item, &open.state) };
+                let next = if reset {
+                    self.defaults.new_photo_state(&open.state)
+                } else {
+                    transform(&open.item, &open.state)
+                };
                 open.state = next;
                 outcome.open_changed = true;
             }
-            let unsaved = items.iter().any(|i| Some(i) != open_item.as_ref()).then(|| "Not saved: Settings › Save ratings and edits is off".to_string());
-            outcome.note = Some(Note { text: note.into(), detail: unsaved, count: items.len() });
+            let unsaved = items
+                .iter()
+                .any(|i| Some(i) != open_item.as_ref())
+                .then(|| "Not saved: Settings › Save ratings and edits is off".to_string());
+            outcome.note = Some(Note {
+                text: note.into(),
+                detail: unsaved,
+                count: items.len(),
+            });
             return outcome;
         }
         // The open photograph's own edits are in its sidecar before it's kept.
@@ -1438,7 +1797,9 @@ impl Library {
                 continue;
             };
             if Some(item) == open_item.as_ref() {
-                let Some(open) = self.open.as_ref() else { continue };
+                let Some(open) = self.open.as_ref() else {
+                    continue;
+                };
                 if open.unreadable.is_some() {
                     unsaved.get_or_insert(cant.into());
                     continue;
@@ -1448,14 +1809,21 @@ impl Library {
                     continue;
                 }
                 let pasted = transform(item, &open.state);
-                let cleared = from_unedited.is_some_and(|g| self.defaults.holds_no_edits(&pasted, g));
+                let cleared =
+                    from_unedited.is_some_and(|g| self.defaults.holds_no_edits(&pasted, g));
                 recorder.touch(&photo);
                 outcome.open_changed = true;
                 if reset || cleared {
                     // Without edits it shows what a new photograph does now.
                     let next = self.defaults.new_photo_state(&open.state);
-                    let patch = Patch { primary: open.variant_is_new || open.item.variant.is_none(), edits: Some(None), ..Patch::new(&open.variant, open.defaults_version, &self.app) };
-                    let Some(open) = self.open.as_mut() else { continue };
+                    let patch = Patch {
+                        primary: open.variant_is_new || open.item.variant.is_none(),
+                        edits: Some(None),
+                        ..Patch::new(&open.variant, open.defaults_version, &self.app)
+                    };
+                    let Some(open) = self.open.as_mut() else {
+                        continue;
+                    };
                     open.state = next;
                     open.edited_when_opened = false;
                     // Keep the old baseline until the reset reaches disk, so
@@ -1464,7 +1832,9 @@ impl Library {
                         self.failed_write(&photo, &reason, &mut outcome);
                     }
                 } else {
-                    let Some(open) = self.open.as_mut() else { continue };
+                    let Some(open) = self.open.as_mut() else {
+                        continue;
+                    };
                     open.state = pasted;
                     if let Err(error) = self.save() {
                         outcome.error.get_or_insert(error);
@@ -1489,14 +1859,21 @@ impl Library {
             if from_unedited.is_some() && variant.as_ref().is_none_or(|v| v.edits.is_none()) {
                 continue;
             }
-            let version = found.as_ref().map_or(LATEST_DEFAULTS, |s| s.defaults_version);
+            let version = found
+                .as_ref()
+                .map_or(LATEST_DEFAULTS, |s| s.defaults_version);
             let Ok(table) = self.tables.get(version) else {
                 unsaved.get_or_insert(cant.into());
                 continue;
             };
             let mut edits = None;
             if !reset {
-                let Ok(saved) = variant.as_ref().and_then(|v| v.edits.as_ref()).map(|e| decode_edits(e, &table)).transpose() else {
+                let Ok(saved) = variant
+                    .as_ref()
+                    .and_then(|v| v.edits.as_ref())
+                    .map(|e| decode_edits(e, &table))
+                    .transpose()
+                else {
                     unsaved.get_or_insert(cant.into());
                     continue;
                 };
@@ -1511,7 +1888,9 @@ impl Library {
                 }
             }
             recorder.touch(&photo);
-            let id = variant.as_ref().map_or_else(|| self.ids.next(), |v| v.id.clone());
+            let id = variant
+                .as_ref()
+                .map_or_else(|| self.ids.next(), |v| v.id.clone());
             let patch = Patch {
                 primary: item.variant.is_none(),
                 edits: Some(edits),
@@ -1523,7 +1902,11 @@ impl Library {
             }
         }
         self.finish(recorder, action, StepKind::Sidecars);
-        outcome.note = Some(Note { text: note.into(), detail: unsaved, count: items.len() });
+        outcome.note = Some(Note {
+            text: note.into(),
+            detail: unsaved,
+            count: items.len(),
+        });
         outcome
     }
 
@@ -1535,7 +1918,11 @@ impl Library {
         }
         let files = recorder.finish();
         if !files.is_empty() {
-            self.push(Step { action: action.into(), kind, files });
+            self.push(Step {
+                action: action.into(),
+                kind,
+                files,
+            });
         }
     }
 
@@ -1570,10 +1957,21 @@ impl Library {
                 continue;
             };
             recorder.touch(&photo);
-            let mut top = raw.as_ref().and_then(Json::as_object).cloned().unwrap_or_else(|| {
-                BTreeMap::from([("negs".to_string(), Json::from(SCHEMA)), ("defaultsVersion".to_string(), Json::from(LATEST_DEFAULTS))])
-            });
-            let mut variants = top.get("variants").and_then(Json::as_array).cloned().unwrap_or_default();
+            let mut top = raw
+                .as_ref()
+                .and_then(Json::as_object)
+                .cloned()
+                .unwrap_or_else(|| {
+                    BTreeMap::from([
+                        ("negs".to_string(), Json::from(SCHEMA)),
+                        ("defaultsVersion".to_string(), Json::from(LATEST_DEFAULTS)),
+                    ])
+                });
+            let mut variants = top
+                .get("variants")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
             if variants.is_empty() {
                 // The photograph's own variant first, with the id the open one already uses.
                 let id = match self.open.as_ref().filter(|o| o.item == *item) {
@@ -1582,8 +1980,19 @@ impl Library {
                 };
                 variants.push(Json::from_pairs([("id", Json::string(id))]));
             }
-            let original = item.variant.as_ref().and_then(|id| variants.iter().position(|v| v.get("id").as_str() == Some(id))).unwrap_or(0);
-            let taken: HashSet<String> = variants.iter().filter_map(|v| v.get("id").as_str().map(str::to_string)).collect();
+            let original = item
+                .variant
+                .as_ref()
+                .and_then(|id| {
+                    variants
+                        .iter()
+                        .position(|v| v.get("id").as_str() == Some(id))
+                })
+                .unwrap_or(0);
+            let taken: HashSet<String> = variants
+                .iter()
+                .filter_map(|v| v.get("id").as_str().map(str::to_string))
+                .collect();
             let mut id = self.ids.next();
             while taken.contains(&id) {
                 id = self.ids.next();
@@ -1598,15 +2007,31 @@ impl Library {
             variants.push(Json::Object(copy));
             top.insert("variants".into(), Json::Array(variants));
             top.insert("app".into(), Json::string(&self.app));
-            let patch = Patch { replacement: Some(Some(Json::Object(top))), ..Patch::new(&id, LATEST_DEFAULTS, &self.app) };
+            let patch = Patch {
+                replacement: Some(Some(Json::Object(top))),
+                ..Patch::new(&id, LATEST_DEFAULTS, &self.app)
+            };
             match Self::write(&photo, &patch) {
                 Ok(()) => made.push(Item::duplicate(&photo, id)),
                 Err(reason) => self.failed_write(&photo, &reason, &mut outcome),
             }
         }
-        let action = if made.len() > 1 { "Duplicate Photographs" } else { "Duplicate" };
+        let action = if made.len() > 1 {
+            "Duplicate Photographs"
+        } else {
+            "Duplicate"
+        };
         self.finish(recorder, action, StepKind::Sidecars);
-        outcome.note = Some(Note { text: if made.is_empty() { "Not Duplicated" } else { "Duplicated" }.into(), detail: unsaved, count: made.len().max(1) });
+        outcome.note = Some(Note {
+            text: if made.is_empty() {
+                "Not Duplicated"
+            } else {
+                "Duplicated"
+            }
+            .into(),
+            detail: unsaved,
+            count: made.len().max(1),
+        });
         outcome.select = made;
         outcome
     }
@@ -1615,12 +2040,20 @@ impl Library {
 
     /// What deleting `items` does.
     pub fn delete_plan(&self, items: &[Item]) -> DeletePlan {
-        DeletePlan::new(items, |p| self.duplicates(p).to_vec(), |p| self.companion(p).map(Path::to_path_buf))
+        DeletePlan::new(
+            items,
+            |p| self.duplicates(p).to_vec(),
+            |p| self.companion(p).map(Path::to_path_buf),
+        )
     }
 
     /// The alert before deleting `plan` (always ask when it is permanent).
     pub fn delete_question(&self, plan: &DeletePlan) -> crate::delete::Question {
-        plan.question(|i| self.name(i), self.delete_is_permanent(plan), self.bin.name())
+        plan.question(
+            |i| self.name(i),
+            self.delete_is_permanent(plan),
+            self.bin.name(),
+        )
     }
 
     /// Whether deleting `plan` is permanent: its folder's volume has no bin.
@@ -1638,7 +2071,10 @@ impl Library {
             return outcome;
         }
         if Self::read_only_photo(&self.folder.join("x")) {
-            outcome.error = Some(format!("Nothing was deleted: the folder “{}” is read-only.", file_name(&self.folder)));
+            outcome.error = Some(format!(
+                "Nothing was deleted: the folder “{}” is read-only.",
+                file_name(&self.folder)
+            ));
             return outcome;
         }
         let permanent = self.delete_is_permanent(plan);
@@ -1649,7 +2085,10 @@ impl Library {
         outcome
     }
 
-    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the delete skips the bin")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single flag says whether the delete skips the bin"
+    )]
     fn delete_now(&mut self, plan: &DeletePlan, permanent: bool) -> (Option<Step>, Outcome) {
         let mut outcome = Outcome::default();
         // The open photograph's last edits go to its sidecar first, and so
@@ -1669,7 +2108,10 @@ impl Library {
         // The open one goes, or is renamed as its photograph's place is
         // taken: it opens again afterwards, and Undo opens it as it was.
         let open = self.open.as_ref().map(|o| o.item.clone());
-        let renamed = open.as_ref().map(|o| plan.after(o)).filter(|after| Some(after) != open.as_ref());
+        let renamed = open
+            .as_ref()
+            .map(|o| plan.after(o))
+            .filter(|after| Some(after) != open.as_ref());
         let reopen = open.filter(|o| gone.contains(o) || renamed.is_some());
         if reopen.is_some() {
             self.open = None;
@@ -1681,24 +2123,41 @@ impl Library {
         let mut recorder = Recorder::default();
         if self.sidecars {
             for item in &plan.duplicates {
-                let result = sidecar::read_raw(&item.photo).map_err(|p| p.message(&item.file_name())).and_then(|raw| match raw {
-                    None => Ok(None),
-                    Some(raw) => {
-                        let first = raw.get("variants").as_array().and_then(|v| v.first()).and_then(|v| v.get("id").as_str()).map(str::to_string);
-                        let Some(id) = item.variant.clone().or(first) else { return Ok(None) };
-                        removing_variant(&id, &raw).map(Some).map_err(|p| p.message(&item.file_name()))
-                    }
-                });
+                let result = sidecar::read_raw(&item.photo)
+                    .map_err(|p| p.message(&item.file_name()))
+                    .and_then(|raw| match raw {
+                        None => Ok(None),
+                        Some(raw) => {
+                            let first = raw
+                                .get("variants")
+                                .as_array()
+                                .and_then(|v| v.first())
+                                .and_then(|v| v.get("id").as_str())
+                                .map(str::to_string);
+                            let Some(id) = item.variant.clone().or(first) else {
+                                return Ok(None);
+                            };
+                            removing_variant(&id, &raw)
+                                .map(Some)
+                                .map_err(|p| p.message(&item.file_name()))
+                        }
+                    });
                 match result {
                     Ok(None) => {}
                     Ok(Some(removed)) => {
                         recorder.touch(&item.photo);
                         if let Err(e) = sidecar::write_raw(&item.photo, removed.as_ref()) {
-                            outcome.error.get_or_insert(format!("“{}” couldn’t be removed: {e}", self.name(item)));
+                            outcome.error.get_or_insert(format!(
+                                "“{}” couldn’t be removed: {e}",
+                                self.name(item)
+                            ));
                         }
                     }
                     Err(_) => {
-                        outcome.error.get_or_insert(format!("“{}” couldn’t be removed: its .negs file can’t be changed.", self.name(item)));
+                        outcome.error.get_or_insert(format!(
+                            "“{}” couldn’t be removed: its .negs file can’t be changed.",
+                            self.name(item)
+                        ));
                     }
                 }
             }
@@ -1709,19 +2168,35 @@ impl Library {
         let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
         for file in &plan.files {
             for path in plan.files_of(file) {
-                let result = if permanent { self.bin.remove(&path) } else { self.bin.trash(&path).map(|landed| moves.push((path.clone(), landed))) };
+                let result = if permanent {
+                    self.bin.remove(&path)
+                } else {
+                    self.bin
+                        .trash(&path)
+                        .map(|landed| moves.push((path.clone(), landed)))
+                };
                 if let Err(e) = result {
-                    outcome.error.get_or_insert(format!("“{}” couldn’t be deleted. {e}", file_name(file)));
+                    outcome
+                        .error
+                        .get_or_insert(format!("“{}” couldn’t be deleted. {e}", file_name(file)));
                     break;
                 }
             }
         }
         let files = recorder.finish();
         self.refresh(false);
-        let kept = if permanent { plan.without_files() } else { plan.clone() };
+        let kept = if permanent {
+            plan.without_files()
+        } else {
+            plan.clone()
+        };
         let step = (!permanent || !files.is_empty()).then(|| Step {
             action: plan.action_name(self.bin.name()),
-            kind: StepKind::Delete { plan: kept, moves, reopen },
+            kind: StepKind::Delete {
+                plan: kept,
+                moves,
+                reopen,
+            },
             files,
         });
         (step, outcome)
@@ -1758,7 +2233,8 @@ impl Library {
                 // A file still as the step left it goes back byte for byte.
                 for change in &step.files {
                     if sidecar::read_bytes(&change.photo).ok().flatten() == change.after
-                        && std::fs::read(sidecar::backup_path(&change.photo)).ok() == change.after_backup
+                        && std::fs::read(sidecar::backup_path(&change.photo)).ok()
+                            == change.after_backup
                     {
                         recorder.touch(&change.photo);
                         if restore_file_change(change).is_ok() {
@@ -1793,42 +2269,97 @@ impl Library {
                     self.reload_keeping_unsaved(&photo);
                 }
                 let files = recorder.finish();
-                (Step { action: step.action, kind: StepKind::Summaries(befores), files }, outcome)
+                (
+                    Step {
+                        action: step.action,
+                        kind: StepKind::Summaries(befores),
+                        files,
+                    },
+                    outcome,
+                )
             }
             StepKind::Sidecars => {
                 let files = self.put_back(&step.files, &mut outcome);
-                (Step { action: step.action, kind: StepKind::Sidecars, files }, outcome)
+                (
+                    Step {
+                        action: step.action,
+                        kind: StepKind::Sidecars,
+                        files,
+                    },
+                    outcome,
+                )
             }
-            StepKind::Delete { plan, moves, reopen } => {
+            StepKind::Delete {
+                plan,
+                moves,
+                reopen,
+            } => {
                 for (original, trashed) in moves.iter().rev() {
                     if let Err(e) = self.bin.put_back(trashed, original) {
-                        outcome.error.get_or_insert(format!("“{}” couldn’t be put back. {e}", file_name(original)));
+                        outcome.error.get_or_insert(format!(
+                            "“{}” couldn’t be put back. {e}",
+                            file_name(original)
+                        ));
                     }
                 }
                 self.put_back(&step.files, &mut outcome);
                 self.refresh(false);
-                let restored: Vec<Item> = plan.items.iter().filter(|i| i.photo.exists()).cloned().collect();
+                let restored: Vec<Item> = plan
+                    .items
+                    .iter()
+                    .filter(|i| i.photo.exists())
+                    .cloned()
+                    .collect();
                 if let Some(reopen) = reopen.filter(|r| r.photo.exists()) {
                     outcome.open = Some(reopen);
                 }
                 outcome.select = restored;
-                let restored = plan.files.iter().flat_map(|f| plan.files_of(f)).filter_map(|p| signature(&p)).collect();
-                (Step { action: step.action, kind: StepKind::Redelete { plan, restored }, files: Vec::new() }, outcome)
+                let restored = plan
+                    .files
+                    .iter()
+                    .flat_map(|f| plan.files_of(f))
+                    .filter_map(|p| signature(&p))
+                    .collect();
+                (
+                    Step {
+                        action: step.action,
+                        kind: StepKind::Redelete { plan, restored },
+                        files: Vec::new(),
+                    },
+                    outcome,
+                )
             }
             StepKind::Redelete { plan, restored } => {
                 // Only the files Undo put back: one that changed since is
                 // another file now, and stays.
-                let changed = restored.iter().any(|(path, size, modified)| match signature(path) {
-                    Some((_, now_size, now_modified)) => now_size != *size || now_modified != *modified,
-                    None => true,
-                });
+                let changed = restored
+                    .iter()
+                    .any(|(path, size, modified)| match signature(path) {
+                        Some((_, now_size, now_modified)) => {
+                            now_size != *size || now_modified != *modified
+                        }
+                        None => true,
+                    });
                 if changed {
-                    outcome.error = Some("Nothing was deleted again: a file changed since it was put back.".into());
-                    return (Step { action: step.action, kind: StepKind::Sidecars, files: Vec::new() }, outcome);
+                    outcome.error = Some(
+                        "Nothing was deleted again: a file changed since it was put back.".into(),
+                    );
+                    return (
+                        Step {
+                            action: step.action,
+                            kind: StepKind::Sidecars,
+                            files: Vec::new(),
+                        },
+                        outcome,
+                    );
                 }
                 let permanent = self.delete_is_permanent(&plan);
                 let (again, delete_outcome) = self.delete_now(&plan, permanent);
-                let again = again.unwrap_or(Step { action: step.action, kind: StepKind::Sidecars, files: Vec::new() });
+                let again = again.unwrap_or(Step {
+                    action: step.action,
+                    kind: StepKind::Sidecars,
+                    files: Vec::new(),
+                });
                 (again, delete_outcome)
             }
         }
@@ -1843,21 +2374,32 @@ impl Library {
         for change in changes {
             let current = sidecar::read_bytes(&change.photo).ok().flatten();
             if let Some(bytes) = &current
-                && current != change.after && Sidecar::from_bytes(bytes).is_err()
+                && current != change.after
+                && Sidecar::from_bytes(bytes).is_err()
             {
-                outcome.error.get_or_insert(format!("The .negs file of {} changed and is left as it is.", file_name(&change.photo)));
+                outcome.error.get_or_insert(format!(
+                    "The .negs file of {} changed and is left as it is.",
+                    file_name(&change.photo)
+                ));
                 continue;
             }
             recorder.touch(&change.photo);
             if let Err(e) = restore_file_change(change) {
-                outcome.error.get_or_insert(format!("Edits to “{}” couldn’t be put back: {e}", file_name(&change.photo)));
+                outcome.error.get_or_insert(format!(
+                    "Edits to “{}” couldn’t be put back: {e}",
+                    file_name(&change.photo)
+                ));
             }
             self.reload(&change.photo);
         }
         if let Some(open) = self.open.clone()
             && recorder.photos().contains(&open.item.photo)
         {
-            let duplicate_gone = open.item.variant.as_ref().is_some_and(|id| !self.duplicates(&open.item.photo).contains(id));
+            let duplicate_gone = open
+                .item
+                .variant
+                .as_ref()
+                .is_some_and(|id| !self.duplicates(&open.item.photo).contains(id));
             if duplicate_gone {
                 self.open = None;
                 outcome.open_gone = true;
@@ -1894,7 +2436,8 @@ mod tests {
 
     impl Fixture {
         fn new(tag: &str, names: &[&str]) -> Fixture {
-            let dir = std::env::temp_dir().join(format!("negs-sidecar-watch-{tag}-{}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .join(format!("negs-sidecar-watch-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("photos")).unwrap();
             for name in names {
@@ -1940,11 +2483,18 @@ mod tests {
         let folder = Fixture::new("one", &["a.raf", "b.raf"]);
         let mut library = folder.library();
         let name = format!("a.raf.{}", sidecar::EXTENSION);
-        std::fs::write(sidecar::sidecar_path(&folder.photo("a.raf")), "{\"schema\":3}\n").unwrap();
+        std::fs::write(
+            sidecar::sidecar_path(&folder.photo("a.raf")),
+            "{\"schema\":3}\n",
+        )
+        .unwrap();
         let (changed, _) = library.sidecars_changed(std::slice::from_ref(&name), false);
         assert_eq!(changed, [folder.photo("a.raf")]);
         // The other photograph's sidecar was not even stamped.
-        assert_eq!(library.sidecar_files.get(&folder.photo("b.raf")), Some(&None));
+        assert_eq!(
+            library.sidecar_files.get(&folder.photo("b.raf")),
+            Some(&None)
+        );
     }
 
     /// A name that matches no photograph reads nothing.

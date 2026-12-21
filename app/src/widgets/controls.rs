@@ -12,6 +12,7 @@ use gpui::{
 use negs_app::border::BorderColor;
 use negs_app::inspector_view::RowView;
 use negs_app::theme::DISABLED_OPACITY;
+use std::rc::Rc;
 
 use crate::marks_gpui::{paint_dot, paint_highlighter, paint_pencil, paint_ring};
 use crate::theme_gpui::{GpuiTheme, hex, scale};
@@ -50,7 +51,7 @@ pub fn render_edit_dot(theme: &GpuiTheme) -> impl IntoElement {
         .bg(theme.accent)
 }
 
-/// Editorial link word (`WordButton`, `L14`, `L17`, `L24`): italic Newsreader
+/// Editorial link word: italic serif
 /// with a `1 px` `track` underline that darkens to `dim` and brightens text to
 /// `paper` on hover.
 #[allow(clippy::too_many_arguments)]
@@ -109,33 +110,51 @@ pub fn render_outlined_button<V: 'static>(
     let hover_bg = theme.paper.opacity(0.04);
     let active_bg = theme.paper.opacity(0.09);
     let hover_border = theme.dim;
+    let focus_border = theme.accent;
+    let on_click = Rc::new(on_click);
+    let focus = cx.focus_handle();
 
     div()
         .id(id.into())
+        .track_focus(&focus)
         .when_some(tooltip, |d, tip| d.tooltip(crate::tooltip::tip(tip, theme)))
-        .h(px(23.0))
-        .px(px(12.0))
-        .pt(px(1.5))
-        .rounded_full()
+        .h(px(40.0))
+        .px(px(3.0))
         .flex()
         .items_center()
         .justify_center()
-        .border_1()
-        .border_color(theme.track)
-        .font(font)
-        .text_size(px(sz))
-        .text_color(theme.paper)
-        .whitespace_nowrap()
+        .rounded_full()
+        .focus_visible(move |s| s.border_2().border_color(focus_border))
         .when(!enabled, |el| el.opacity(DISABLED_OPACITY as f32))
         .when(enabled, |el| {
+            let on_click_mouse = on_click.clone();
+            let on_click_key = on_click.clone();
             el.cursor_pointer()
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        on_click_key(this, window, cx);
+                    }
+                }))
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .active(move |s| s.bg(active_bg).border_color(hover_border))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    on_click(this, window, cx);
+                    on_click_mouse(this, window, cx);
                 }))
         })
-        .child(label.into())
+        .child(
+            div()
+                .h(px(23.0))
+                .px(px(9.0))
+                .pt(px(1.5))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.track)
+                .font(font)
+                .text_size(px(sz))
+                .text_color(theme.paper)
+                .whitespace_nowrap()
+                .child(label.into()),
+        )
         .into_any_element()
 }
 
@@ -154,57 +173,76 @@ pub fn render_tick_box<V: 'static>(
     let press_bg = theme.paper.opacity(0.12);
     let cross_col = theme.paper;
     let next = !checked;
+    let focus_border = theme.accent;
+    let on_toggle = Rc::new(on_toggle);
+    let focus = cx.focus_handle();
 
     div()
         .id(id)
-        .w(px(13.0))
-        .h(px(13.0))
+        .track_focus(&focus)
+        .w(px(40.0))
+        .h(px(40.0))
         .flex_shrink_0()
-        .rounded(px(2.0))
-        .border(px(1.2))
-        .border_color(border_col)
+        .flex()
+        .items_center()
+        .justify_center()
+        .focus_visible(move |s| s.border_2().border_color(focus_border))
         .when(enabled, |el| {
+            let on_toggle_mouse = on_toggle.clone();
+            let on_toggle_key = on_toggle.clone();
             el.cursor_pointer()
-                .hover(move |s| s.border_color(hover_border))
-                .active(move |s| s.bg(press_bg).border_color(hover_border))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        on_toggle_key(this, next, window, cx);
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _event, window, cx| {
                         cx.stop_propagation();
-                        on_toggle(this, next, window, cx);
+                        on_toggle_mouse(this, next, window, cx);
                     }),
                 )
         })
-        .when(checked, |el| {
-            el.child(
-                canvas(
-                    |_b, _w, _cx| {},
-                    move |bounds: Bounds<Pixels>, (), window, _cx| {
-                        let x0 = f32::from(bounds.origin.x);
-                        let y0 = f32::from(bounds.origin.y);
-                        let w = f32::from(bounds.size.width);
-                        let h = f32::from(bounds.size.height);
-                        let pad = 1.4f32;
-                        let p1 = point(px(x0 + pad), px(y0 + pad));
-                        let p2 = point(px(x0 + w - pad), px(y0 + h - pad));
-                        let p3 = point(px(x0 + w - pad), px(y0 + pad));
-                        let p4 = point(px(x0 + pad), px(y0 + h - pad));
-                        let mut b = PathBuilder::stroke(px(1.4));
-                        b.move_to(p1);
-                        b.line_to(p2);
-                        b.move_to(p3);
-                        b.line_to(p4);
-                        if let Ok(path) = b.build() {
-                            window.paint_path(path, cross_col);
-                        }
-                        for p in [p1, p2, p3, p4] {
-                            paint_dot(window, p, 0.7, cross_col);
-                        }
-                    },
-                )
-                .size_full(),
-            )
-        })
+        .child(
+            div()
+                .w(px(13.0))
+                .h(px(13.0))
+                .rounded(px(2.0))
+                .border(px(1.2))
+                .border_color(border_col)
+                .hover(move |s| s.border_color(hover_border))
+                .when(checked, |el| {
+                    el.child(
+                        canvas(
+                            |_b, _w, _cx| {},
+                            move |bounds: Bounds<Pixels>, (), window, _cx| {
+                                let x0 = f32::from(bounds.origin.x);
+                                let y0 = f32::from(bounds.origin.y);
+                                let w = f32::from(bounds.size.width);
+                                let h = f32::from(bounds.size.height);
+                                let pad = 1.4f32;
+                                let p1 = point(px(x0 + pad), px(y0 + pad));
+                                let p2 = point(px(x0 + w - pad), px(y0 + h - pad));
+                                let p3 = point(px(x0 + w - pad), px(y0 + pad));
+                                let p4 = point(px(x0 + pad), px(y0 + h - pad));
+                                let mut b = PathBuilder::stroke(px(1.4));
+                                b.move_to(p1);
+                                b.line_to(p2);
+                                b.move_to(p3);
+                                b.line_to(p4);
+                                if let Ok(path) = b.build() {
+                                    window.paint_path(path, cross_col);
+                                }
+                                for p in [p1, p2, p3, p4] {
+                                    paint_dot(window, p, 0.7, cross_col);
+                                }
+                            },
+                        )
+                        .size_full(),
+                    )
+                }),
+        )
 }
 
 /// Paints tracked uppercase serif text (e.g. `CAMERA`, `TONE`, `IMAGE SIZE`)
@@ -934,7 +972,7 @@ pub fn render_flat_field_row<V: 'static>(
         )
 }
 
-/// Paints a miniature sky-to-sand photograph inside `rect` for a border swatch (`Border.swift:376`).
+/// Paints miniature sky-to-sand photograph inside `rect` for border swatch.
 fn paint_mini_photo(window: &mut Window, rect: Bounds<Pixels>, radius: f32, alpha: f32) {
     let steps = 24usize;
     let y0 = f32::from(rect.origin.y);

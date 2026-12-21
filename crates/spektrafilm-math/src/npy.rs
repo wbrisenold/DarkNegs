@@ -39,8 +39,7 @@ pub fn load_npy_f32<R: Read>(mut reader: R) -> Result<(Vec<usize>, Vec<f32>), Np
         extract_field(&header, "descr").ok_or_else(|| NpyError::Parse("missing descr".into()))?;
     let shape_str =
         extract_field(&header, "shape").ok_or_else(|| NpyError::Parse("missing shape".into()))?;
-    let fortran_order = extract_field(&header, "fortran_order")
-        .is_some_and(|s| s.contains("True"));
+    let fortran_order = extract_field(&header, "fortran_order").is_some_and(|s| s.contains("True"));
 
     if fortran_order {
         return Err(NpyError::Parse("Fortran order not supported".into()));
@@ -126,7 +125,10 @@ fn extract_field(header: &str, key: &str) -> Option<String> {
 }
 
 #[derive(Debug)]
-#[expect(clippy::exhaustive_enums, reason = "closed .npy error set matched exhaustively by callers")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed .npy error set matched exhaustively by callers"
+)]
 pub enum NpyError {
     Io(std::io::Error),
     BadMagic,

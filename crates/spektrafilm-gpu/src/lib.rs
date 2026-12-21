@@ -313,7 +313,12 @@ pub enum ChainOutput {
         post: Option<Arc<DisplayPost>>,
     },
     /// Tiled export pass 1: sum grain USM masses over valid tile interior.
-    GrainUsmSums { crop_x: u32, crop_y: u32, crop_w: u32, crop_h: u32 },
+    GrainUsmSums {
+        crop_x: u32,
+        crop_y: u32,
+        crop_w: u32,
+        crop_h: u32,
+    },
 }
 
 /// Linear output LUT, tetrahedrally sampled by resident GPU chain.
@@ -806,6 +811,19 @@ pub struct GamutGpuParams<'a> {
     /// CAM16 `D_RGB` and `A_w` for the output whitepoint (cam16ucs only).
     pub cam16_d_rgb: [f32; 3],
     pub cam16_a_w: f32,
+    /// BHS U4 controls and RGB conversions; `None` for other algorithms.
+    pub bhs_u4: Option<BhsU4GpuParams>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BhsU4GpuParams {
+    pub amount: f32,
+    pub threshold: f32,
+    pub reach: f32,
+    pub working_space: u32,
+    pub show_affected: bool,
+    pub output_to_working: [[f32; 3]; 3],
+    pub working_to_output: [[f32; 3]; 3],
 }
 
 /// Unsharp mask parameters: blur sigma in pixels and amount.

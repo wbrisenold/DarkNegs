@@ -48,7 +48,7 @@ fn full() -> Fixture {
     for row in rows() {
         let (path, value) = match row.kind {
             Kind::Slider(Adjustment::Slider { path, low, high, .. }) => (path, js::num(0.0f64.clamp(low, high))),
-            Kind::Toggle(_, path) => (path, Value::Bool(false)),
+            Kind::Toggle(_, path) => (path, Value::Bool(path == "post.bhs_d6.keep_brightness")),
             Kind::Choice(_, path, options) => (path, Value::String(options[0].into())),
             Kind::SilverRetention => (state::SILVER_RETENTION, js::num(0.0)),
             _ => continue,
@@ -61,6 +61,34 @@ fn full() -> Fixture {
     js::set(&mut f.defaults, "io.output_cctf_encoding", json!(true));
     f.state.params = f.defaults.clone();
     f
+}
+
+#[test]
+fn highlight_recovery_note_reports_native_decode() {
+    let mut f = full();
+    f.is_raw = true;
+    f.highlight_range_pixels = 12;
+    f.native_highlight_reconstruction = true;
+    let row = row_of(&f.view(), |kind| matches!(kind, Kind::Note(Note::HighlightRecovery)));
+    assert_eq!(row.hint, "FlashRaw recovery active · 12 pixels in highlight range");
+}
+
+#[test]
+fn highlight_recovery_note_reports_unavailable_decode() {
+    let mut f = full();
+    f.is_raw = true;
+    f.highlight_range_pixels = 4;
+    f.native_highlight_reconstruction = false;
+    let row = row_of(&f.view(), |kind| matches!(kind, Kind::Note(Note::HighlightRecovery)));
+    assert_eq!(row.hint, "Recovery unavailable · 4 pixels in highlight range");
+}
+
+#[test]
+fn highlight_recovery_note_hides_for_non_raw() {
+    let mut f = full();
+    f.is_raw = false;
+    f.highlight_range_pixels = 9;
+    assert!(!shows(&f, |kind| matches!(kind, Kind::Note(Note::HighlightRecovery))));
 }
 
 /// What `Model` does with each effect, for the edits the fixture holds.
@@ -161,8 +189,8 @@ fn every_row_kind_shows() {
 #[test]
 fn prep_follows_the_file_and_the_brightness_match() {
     let mut f = full();
-    // A JPEG reads its colour; a RAW its white balance and lens.
-    assert!(shows(&f, group("Input Colour")) && !shows(&f, |k| matches!(k, Kind::Choice("White balance", ..))));
+    // A JPEG gets the disabled RAW WB explanation; only a RAW gets controls.
+    assert!(shows(&f, group("Input Colour")) && shows(&f, |k| matches!(k, Kind::Choice("White balance", ..))));
     assert!(!shows(&f, |k| matches!(k, Kind::Choice("Read as", ..))), "inside the closed Input Colour");
     f.expanded = "Input Colour".into();
     assert!(shows(&f, |k| matches!(k, Kind::Choice("Read as", ..))));
@@ -256,7 +284,6 @@ fn colour_edits_reset_every_shaping_control() {
         let controls = state::PREP_COLOR
             .iter()
             .chain(state::SKIN_SHAPER)
-            .chain(state::ELASTIC_COLOR)
             .chain(state::hue_family_controls(family))
             .chain(state::HUE_SHAPER_GLOBAL)
             .chain(state::SPLIT_TONE);
@@ -718,6 +745,50 @@ fn rows_are_fixed_and_say_their_help() {
     let mut g = full();
     g.stocks = vec![stock("other", "Other", false, false)];
     assert!(g.facts().stock_times(false).is_empty() && !g.facts().has_catalog() == g.stocks.is_empty());
+}
+
+#[test]
+fn bhs_d6_section_exposes_full_controls_and_default_values() {
+    let mut f = full();
+    f.tab = Tab::Light;
+    let view = f.view();
+    let header = row_of(&view, group("Exposure & Balance"));
+    assert!(header.visible);
+    for control in state::BHS_D6_CONTROLS {
+        assert!(view.rows.iter().any(|row| row.visible && match row.kind.as_ref() {
+            Some(Kind::Slider(adjustment)) => adjustment.path() == control.path(),
+            Some(Kind::Toggle(_, path) | Kind::Choice(_, path, _)) => *path == control.path(),
+            _ => false,
+        }), "{}", control.path());
+        assert!(!f.facts().is_modified(control.path()), "{} defaults must match reset values", control.path());
+    }
+    f.tab = Tab::Color;
+    assert!(!row_of(&f.view(), group("Exposure & Balance")).visible);
+    assert_eq!(state::option_title("davinci_wide_gamut"), "DaVinci Wide Gamut / Intermediate");
+}
+
+#[test]
+fn moving_panel_between_tabs_moves_controls_and_edit_count() {
+    let mut f = full();
+    let title = "Exposure & Balance";
+    f.panel_tabs = super::order::storing_panel_tab("", title, Tab::Film, Tab::Light);
+    f.set(state::BHS_D6_CONTROLS[1].path(), json!(1.0));
+    f.tab = Tab::Film;
+    assert!(row_of(&f.view(), group(title)).visible);
+    assert_eq!(edits::count(Tab::Light, &f.facts()), 0);
+    assert_eq!(edits::count(Tab::Film, &f.facts()), 1);
+    assert_eq!(edits::edits(Tab::Film, &f.facts(), '.').len(), 1);
+}
+
+#[test]
+fn moved_panel_keeps_header_controls_and_more_row_together() {
+    let rows = schema::rows_with_panel_tabs("Exposure & Balance=Colour");
+    let header = rows
+        .iter()
+        .position(|row| matches!(row.when, When::Group(index) if state::ADJUSTMENT_GROUPS[index].title == "Exposure & Balance"))
+        .unwrap();
+    assert_eq!(rows[header].tab, Tab::Color);
+    assert!(rows.iter().enumerate().filter(|(_, row)| row.group == Some(header)).all(|(_, row)| row.tab == Tab::Color));
 }
 
 /// Silver Retention is the Mac's Prep slider (`Inspector.swift:1463-1475`):

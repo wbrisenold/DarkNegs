@@ -1,4 +1,4 @@
-//! The grid (`LibraryGrid.swift`, `windows/src/ui/grid.rs`): the folder's
+//! The grid: folder's
 //! photographs as a contact sheet over the window under the title bar,
 //! packed edge to edge in rows at their own proportions
 //! (`sheet_rules::SheetLayout`), the sentence over it ("Showing all ⌄ 12
@@ -10,7 +10,7 @@
 //! of the way down where it was (`keep_anchor`). A wheel's notch glides and
 //! eases off; the overlay scroll bar at the right shows while it scrolls.
 //!
-//! **SheetFlight** on both platforms (the Mac's `SheetFlight.swift`): the
+//! **SheetFlight** on supported platforms: the
 //! sheet grows out of the strip's band to the window and each thumbnail on
 //! screen in both flies from its frame in the strip to its cell, 480 ms on
 //! `cubic-bezier(.22,.8,.24,1)`, those nearer the current photograph
@@ -48,7 +48,7 @@ use crate::titlebar::TITLEBAR_HEIGHT;
 
 /// The title bar above the grid (DIPs).
 const TOP: f64 = TITLEBAR_HEIGHT as f64;
-/// The flight (`SheetFlight.swift`).
+/// The sheet flight.
 pub const DURATION: f64 = 480.0;
 const STAGGER: f64 = 16.0;
 const STAGGER_STEPS: usize = 12;
@@ -62,7 +62,7 @@ fn ease(p: f64) -> f64 {
     rules::cubic_bezier(0.22, 0.8, 0.24, 1.0, p)
 }
 
-/// SwiftUI's `.easeOut`.
+/// Ease-out timing.
 fn ease_out(p: f64) -> f64 {
     rules::cubic_bezier(0.0, 0.0, 0.58, 1.0, p)
 }

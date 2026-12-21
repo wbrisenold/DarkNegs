@@ -68,7 +68,9 @@ mod linux {
                 let handle = std::fs::File::open(to)?;
                 if handle.metadata()?.len() != expected {
                     let _ = std::fs::remove_file(to);
-                    return Err(other("The copy in the Trash is incomplete; the file is left as it is."));
+                    return Err(other(
+                        "The copy in the Trash is incomplete; the file is left as it is.",
+                    ));
                 }
                 handle.sync_all()?;
                 if let Some(parent) = to.parent() {

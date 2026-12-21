@@ -73,44 +73,71 @@ pub const FILM_DEVELOPMENT: &str = "film_render.development_time";
 pub const PRINT_DEVELOPMENT: &str = "print_render.development_time";
 const CAMERA_LOOSE: [&str; 4] = ["camera.exposure_compensation_ev", "camera.film_format_mm", "camera.lens_blur_um", state::ColorFilter::PATH];
 
-fn control_modified(control: &Adjustment, facts: &InspectorFacts) -> bool {
+fn control_modified(control: &Adjustment, facts: &InspectorFacts<'_>) -> bool {
     !matches!(control, Adjustment::BalancePrint { .. } | Adjustment::FilterLink { .. }) && facts.is_modified(control.path())
 }
 
 /// A module's count: its switch, then its controls.
-pub fn group_count(index: usize, facts: &InspectorFacts) -> usize {
+pub fn group_count(index: usize, facts: &InspectorFacts<'_>) -> usize {
     let group = &ADJUSTMENT_GROUPS[index];
     group.enable.is_some_and(|path| facts.is_modified(path)) as usize + group.controls.iter().filter(|c| control_modified(c, facts)).count()
 }
 
-pub fn scan_film_modified(facts: &InspectorFacts) -> bool {
+fn section_tab(section: Section) -> Tab {
+    match section {
+        Section::Light => Tab::Light,
+        Section::Scan => Tab::Color,
+        Section::Camera | Section::Film | Section::Print => Tab::Film,
+    }
+}
+
+fn group_tab(group: &state::AdjustmentGroup, facts: &InspectorFacts<'_>) -> Tab {
+    crate::inspector_view::panel_tab(facts.prefs.panel_tabs, group.title, section_tab(group.section))
+}
+
+fn moved_group_count(tab: Tab, facts: &InspectorFacts<'_>) -> usize {
+    ADJUSTMENT_GROUPS
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group_tab(group, facts) == tab && section_tab(group.section) != tab)
+        .map(|(index, _)| group_count(index, facts))
+        .sum()
+}
+
+pub fn scan_film_modified(facts: &InspectorFacts<'_>) -> bool {
     let positive = facts.stocks().iter().find(|s| !s.paper && s.id == facts.state().film).is_some_and(|s| s.positive);
     json::boolean(facts.value("io.scan_film")) != positive
 }
 
 /// The Lab's Output module: the preview's colour space and its curve.
-pub fn output_count(facts: &InspectorFacts) -> usize {
+pub fn output_count(facts: &InspectorFacts<'_>) -> usize {
     (facts.preview_space() != COLOR_SPACES[0]) as usize + facts.is_modified("io.output_cctf_encoding") as usize
 }
 
-pub fn section_count(section: Section, facts: &InspectorFacts) -> usize {
-    let groups: usize = ADJUSTMENT_GROUPS.iter().enumerate().filter(|(_, g)| g.section == section).map(|(i, _)| group_count(i, facts)).sum();
+pub fn section_count(section: Section, facts: &InspectorFacts<'_>) -> usize {
+    let groups: usize = ADJUSTMENT_GROUPS
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.section == section && group_tab(group, facts) == section_tab(section))
+        .map(|(index, _)| group_count(index, facts))
+        .sum();
     groups
         + match section {
             Section::Camera => CAMERA_LOOSE.iter().filter(|p| facts.is_modified(p)).count(),
             Section::Film => facts.is_modified(FILM_DEVELOPMENT) as usize,
             Section::Print => scan_film_modified(facts) as usize + facts.is_modified(PRINT_DEVELOPMENT) as usize,
             Section::Scan => output_count(facts),
+            Section::Light => 0,
         }
 }
 
-pub fn brightness_count(facts: &InspectorFacts) -> usize {
+pub fn brightness_count(facts: &InspectorFacts<'_>) -> usize {
     (facts.matches_brightness() != facts.prefs.match_new_photos) as usize
         + facts.exposure_offset_modified() as usize
         + ["camera.auto_exposure", "camera.auto_exposure_method"].iter().filter(|p| facts.is_modified(p)).count()
 }
 
-fn prep_count(facts: &InspectorFacts) -> usize {
+fn prep_count(facts: &InspectorFacts<'_>) -> usize {
     let mut count = brightness_count(facts);
     count += state::PREP_TONE.iter().chain(state::PREP_DETAIL).filter(|c| control_modified(c, facts)).count();
     count += ["post.film_expand.enabled", "post.film_expand.blacks", "post.film_expand.whites", "post.film_expand.mode"]
@@ -128,30 +155,30 @@ fn prep_count(facts: &InspectorFacts) -> usize {
     count
 }
 
-pub fn count(tab: Tab, facts: &InspectorFacts) -> usize {
+pub fn count(tab: Tab, facts: &InspectorFacts<'_>) -> usize {
     match tab {
-        Tab::Light => prep_count(facts),
+        Tab::Light => prep_count(facts) + section_count(Section::Light, facts) + moved_group_count(Tab::Light, facts),
         Tab::Color => state::PREP_COLOR.iter()
             .chain(state::SKIN_SHAPER)
-            .chain(state::ELASTIC_COLOR)
             .chain(state::hue_family_controls(facts.prefs.hue_family))
             .chain(state::HUE_SHAPER_GLOBAL)
             .chain(state::SPLIT_TONE)
             .filter(|c| control_modified(c, facts))
             .count()
             + section_count(Section::Scan, facts)
-            + facts.is_modified("io.render_look") as usize,
-        Tab::Film => [Section::Camera, Section::Film, Section::Print].into_iter().map(|s| section_count(s, facts)).sum(),
-        Tab::Masks => masks::edit_count(&facts.state().params),
+            + facts.is_modified("io.render_look") as usize
+            + moved_group_count(Tab::Color, facts),
+        Tab::Film => [Section::Camera, Section::Film, Section::Print].into_iter().map(|s| section_count(s, facts)).sum::<usize>() + moved_group_count(Tab::Film, facts),
+        Tab::Masks => masks::edit_count(&facts.state().params) + moved_group_count(Tab::Masks, facts),
         // Retouch lives in the app (the engine is a sidecar), so the model counts nothing.
-        Tab::Retouch => 0,
-        Tab::Export => facts.is_modified(state::SIZE_TARGET) as usize + facts.state().border.enabled as usize,
+        Tab::Retouch => moved_group_count(Tab::Retouch, facts),
+        Tab::Export => facts.is_modified(state::SIZE_TARGET) as usize + facts.state().border.enabled as usize + moved_group_count(Tab::Export, facts),
     }
 }
 
 /// The controls on `tab` that are off their defaults, in the tab's order.
 /// Always as many as `count(tab, facts)`.
-pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
+pub fn edits(tab: Tab, facts: &InspectorFacts<'_>, decimal: char) -> Vec<Edit> {
     let mut out = vec![];
     let f = Format { decimal };
     let path = |out: &mut Vec<Edit>, title: &str, path: &'static str, unit: &str| {
@@ -194,12 +221,21 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                     path(&mut out, &format!("Input {}", words(input)), input, "");
                 }
             }
+            for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == Section::Light && group_tab(g, facts) == Tab::Light) {
+                if let Some(enable) = group.enable
+                    && facts.is_modified(enable)
+                {
+                    out.push(Edit { title: group.title.into(), value: on_off(json::boolean(facts.value(enable))), target: Target::Param(enable) });
+                }
+                for control in group.controls {
+                    append(&mut out, control, Some(group.title), facts, &f);
+                }
+            }
         }
         Tab::Color => {
             for control in state::PREP_COLOR
                 .iter()
                 .chain(state::SKIN_SHAPER)
-                .chain(state::ELASTIC_COLOR)
                 .chain(state::hue_family_controls(facts.prefs.hue_family))
                 .chain(state::HUE_SHAPER_GLOBAL)
                 .chain(state::SPLIT_TONE)
@@ -210,7 +246,7 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                 out.push(Edit { title: "Colour space".into(), value: facts.preview_space().into(), target: Target::PreviewSpace });
             }
             path(&mut out, "Encode with the colour space’s curve", "io.output_cctf_encoding", "");
-            for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == Section::Scan) {
+            for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == Section::Scan && group_tab(g, facts) == Tab::Color) {
                 if let Some(enable) = group.enable
                     && facts.is_modified(enable)
                 {
@@ -247,8 +283,9 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                         path(&mut out, "Print development", PRINT_DEVELOPMENT, " min");
                     }
                     Section::Scan => {}
+                    Section::Light => {}
                 }
-                for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == section) {
+                for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == section && group_tab(g, facts) == Tab::Film) {
                     if let Some(enable) = group.enable
                         && facts.is_modified(enable)
                     {
@@ -297,10 +334,22 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
             }
         }
     }
+    for group in ADJUSTMENT_GROUPS.iter().filter(|group| {
+        group_tab(group, facts) == tab && section_tab(group.section) != tab
+    }) {
+        if let Some(enable) = group.enable
+            && facts.is_modified(enable)
+        {
+            out.push(Edit { title: group.title.into(), value: on_off(json::boolean(facts.value(enable))), target: Target::Param(enable) });
+        }
+        for control in group.controls {
+            append(&mut out, control, Some(group.title), facts, &f);
+        }
+    }
     out
 }
 
-fn append(out: &mut Vec<Edit>, control: &Adjustment, group: Option<&str>, facts: &InspectorFacts, f: &Format) {
+fn append(out: &mut Vec<Edit>, control: &Adjustment, group: Option<&str>, facts: &InspectorFacts<'_>, f: &Format) {
     if !control_modified(control, facts) {
         return;
     }
@@ -367,6 +416,7 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Film => "Film",
         Section::Print => "Print",
         Section::Scan => "Scan & Colour",
+        Section::Light => "Exposure & Balance",
     }
 }
 
@@ -376,24 +426,24 @@ pub fn section_key(section: Section) -> String {
 }
 
 /// Whether a section's extra modules and rows show.
-pub fn shows_section(facts: &InspectorFacts, section: Section) -> bool {
+pub fn shows_section(facts: &InspectorFacts<'_>, section: Section) -> bool {
     facts.prefs.lab_all_controls || facts.prefs.revealed(&section_key(section))
 }
 
 /// A module shows when it has basics, its section's extras show, or something in it changed.
-pub fn group_shows(facts: &InspectorFacts, index: usize) -> bool {
+pub fn group_shows(facts: &InspectorFacts<'_>, index: usize) -> bool {
     let group = &ADJUSTMENT_GROUPS[index];
     group.basic > 0 || shows_section(facts, group.section) || group_count(index, facts) > 0
 }
 
 /// Whether a module's control at `place` shows: a basic, revealed, or changed.
-pub fn control_shows(facts: &InspectorFacts, index: usize, place: usize) -> bool {
+pub fn control_shows(facts: &InspectorFacts<'_>, index: usize, place: usize) -> bool {
     let group = &ADJUSTMENT_GROUPS[index];
     facts.prefs.lab_all_controls || facts.prefs.revealed(group.title) || place < group.basic || control_modified(&group.controls[place], facts)
 }
 
 /// Whether a control draws at all: a B&W film has one grain lane, not three.
-fn drawn(facts: &InspectorFacts, control: &Adjustment) -> bool {
+fn drawn(facts: &InspectorFacts<'_>, control: &Adjustment) -> bool {
     !(state::color_only(control.path()) && facts.film_is_bw())
 }
 
@@ -407,7 +457,7 @@ pub enum MoreAction {
 }
 
 /// A module's "N more controls…", or once clicked "Hide N controls".
-pub fn module_more(facts: &InspectorFacts, index: usize) -> Option<(String, MoreAction)> {
+pub fn module_more(facts: &InspectorFacts<'_>, index: usize) -> Option<(String, MoreAction)> {
     let group = &ADJUSTMENT_GROUPS[index];
     let drawn: Vec<usize> = (0..group.controls.len()).filter(|&i| drawn(facts, &group.controls[i])).collect();
     let shown = drawn.iter().filter(|&&i| control_shows(facts, index, i)).count();
@@ -425,9 +475,10 @@ pub fn module_more(facts: &InspectorFacts, index: usize) -> Option<(String, More
 
 /// A section's "2 more: Scanner, Colour Management…" for the modules and
 /// rows it keeps back; once clicked, "Hide Scanner, Colour Management".
-pub fn section_more(facts: &InspectorFacts, section: Section) -> Option<(String, MoreAction)> {
+pub fn section_more(facts: &InspectorFacts<'_>, section: Section) -> Option<(String, MoreAction)> {
     let scanning = json::boolean(facts.value("io.scan_film"));
     let loose: &[&str] = match section {
+        Section::Light => &[],
         Section::Camera if facts.is_modified("camera.lens_blur_um") => &[],
         Section::Camera => &["Lens blur"],
         Section::Film => &[],
@@ -436,7 +487,9 @@ pub fn section_more(facts: &InspectorFacts, section: Section) -> Option<(String,
         Section::Scan if output_count(facts) > 0 => &[],
         Section::Scan => &["Output"],
     };
-    let groups = || ADJUSTMENT_GROUPS.iter().enumerate().filter(|(_, g)| g.section == section);
+    let groups = || ADJUSTMENT_GROUPS.iter().enumerate().filter(|(_, group)| {
+        group.section == section && group_tab(group, facts) == section_tab(section)
+    });
     let key = section_key(section);
     if !shows_section(facts, section) {
         let hidden: Vec<&str> = groups().filter(|(i, _)| !group_shows(facts, *i)).map(|(_, g)| g.title).chain(loose.iter().copied()).collect();

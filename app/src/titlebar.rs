@@ -13,7 +13,7 @@ use crate::NegsApp;
 use crate::marks_gpui::{paint_highlighter, paint_pencil};
 use crate::theme_gpui::{GpuiTheme, hex, scale};
 
-/// Height of the title band (`L7`, matching SwiftUI `Theme.Size.titleBar` and
+/// Height of title band (`L7`), matching
 /// Win32 `titlebar::HEIGHT`).
 pub const TITLEBAR_HEIGHT: f32 = 44.0;
 
@@ -29,8 +29,7 @@ const NAME_GAP: f32 = 14.0;
 /// The `Library | Develop` switcher's width, kept out of the title's room.
 pub const WORKSPACE_SWITCHER_WIDTH: f32 = 136.0;
 
-/// Resolves the window's title text (`L8`), matching SwiftUI
-/// `EditorWindowController.swift:395-404` and Win32 `mod.rs:693-712`.
+/// Resolves window title text (`L8`) across supported window systems.
 pub fn title_text(app: &NegsApp) -> String {
     if let Some(compare) = app.model.compare_title() {
         return compare;
@@ -76,7 +75,7 @@ pub fn middle_cut(text: &str, keep: usize) -> String {
 }
 
 /// Fits `title` into `room` DIPs using middle truncation, matching Win32
-/// `titlebar::fitted` and macOS `byTruncatingMiddle` (`L8`).
+/// `titlebar::fitted` and middle truncation (`L8`).
 fn fitted_middle(title: &str, font: &Font, font_size: f32, room: f32, window: &Window) -> String {
     if room <= 0.0 || title.is_empty() {
         return String::new();
@@ -141,7 +140,7 @@ pub fn title_room(
     (viewport_w - left_used - captions_w - right_gap).max(0.0)
 }
 
-/// One segment of the workspace switcher (`TitleBar.swift`
+/// One segment of workspace switcher
 /// `workspaceSwitcher`): the selected word filled, the other quiet.
 fn workspace_word(
     id: &'static str,
@@ -153,7 +152,7 @@ fn workspace_word(
 ) -> AnyElement {
     let font = theme.mono_font(FontWeight::SEMIBOLD);
     // The Mac's NSSegmentedControl selects with a neutral raised fill, not
-    // the theme's accent (`TitleBar.swift`'s `workspaceSwitcher`).
+    // theme accent for workspace switcher.
     let (fill, on_fill) = (theme.subtle_active, theme.paper);
     let (dim, label) = (theme.dim, theme.label);
 
@@ -390,6 +389,7 @@ fn studio_controls(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
         "Export"
     };
     let can_export = app.model.can_export() || app.model.batch.is_some();
+    let can_save_preview = app.model.can_save();
     let reopen = !app.model.inspector_visible && !app.model.cropping();
     div()
         .flex_none()
@@ -413,6 +413,16 @@ fn studio_controls(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
                 }),
             ))
         })
+        .child(studio_button(
+            "tb-save-preview",
+            "Save Preview",
+            "↓",
+            can_save_preview,
+            theme,
+            cx.listener(|this, _, _window, cx| {
+                crate::export_card::open(this, false, cx);
+            }),
+        ))
         .child(studio_button(
             "tb-export",
             export_title,

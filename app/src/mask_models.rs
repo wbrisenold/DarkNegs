@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn manifest_has_pinned_entries() {
         let specs = specs();
-        assert_eq!(specs.len(), 5);
+        assert_eq!(specs.len(), 7);
         for spec in &specs {
             assert!(!spec.title.is_empty());
             assert_eq!(spec.sha256.len(), 64);
@@ -339,6 +339,8 @@ mod tests {
         );
         assert!(specs.iter().any(|spec| spec.file == "ben3/ben3.onnx"));
         assert!(specs.iter().any(|spec| spec.file == "cull/yunet.onnx"));
+        assert!(specs.iter().any(|spec| spec.file == "cull/yunet_2023mar.onnx"));
+        assert!(specs.iter().any(|spec| spec.file == "cull/ocec_p.onnx"));
         assert!(specs.iter().any(|spec| spec.file == "cull/buffalo_l.zip"));
     }
 }

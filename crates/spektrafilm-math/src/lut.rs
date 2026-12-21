@@ -278,13 +278,26 @@ mod tests {
     #[test]
     fn rgb_sampler_matches_vec_sampler_bit_for_bit() {
         let size = 7;
-        let data: Vec<f64> = (0..size * size * 3).map(|i| ((i * 37 % 101) as f64).sin()).collect();
+        let data: Vec<f64> = (0..size * size * 3)
+            .map(|i| ((i * 37 % 101) as f64).sin())
+            .collect();
         let max = (size - 1) as f64;
-        for (x, y) in [(0.0, 0.0), (max, max), (-1.5, 2.25), (3.3, 9.0), (2.5, 4.75), (f64::NAN, 1.0)] {
+        for (x, y) in [
+            (0.0, 0.0),
+            (max, max),
+            (-1.5, 2.25),
+            (3.3, 9.0),
+            (2.5, 4.75),
+            (f64::NAN, 1.0),
+        ] {
             let expected = bicubic_2d_f64(&data, size, size, 3, x, y);
             let got = bicubic_2d_f64_rgb(&data, size, size, x, y);
             for c in 0..3 {
-                assert_eq!(got[c].to_bits(), expected[c].to_bits(), "({x}, {y}) channel {c}");
+                assert_eq!(
+                    got[c].to_bits(),
+                    expected[c].to_bits(),
+                    "({x}, {y}) channel {c}"
+                );
             }
         }
     }

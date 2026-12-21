@@ -1,4 +1,4 @@
-//! Output gamut compression — port of upstream spektrafilm's
+//! Output gamut compression — Negs implementation of
 //! `utils/gamut_compression.compress_rgb` (oklch / oklrab / cam16ucs / `aces_rgc`).
 //!
 //! The scan produces linear RGB in the output color space (sRGB). Colors
@@ -68,6 +68,122 @@ fn mat_vec(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
         m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
         m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
     ]
+}
+
+const BHS_DWG_TO_REC709: [[f64; 3]; 3] = [
+    [1.898_614_90, -0.792_176_18, -0.106_438_72],
+    [-0.168_948_79, 1.488_975_75, -0.320_026_97],
+    [-0.121_539_16, -0.315_675_85, 1.437_215_01],
+];
+const BHS_REC709_TO_DWG: [[f64; 3]; 3] = [
+    [0.562_767_46, 0.323_516_59, 0.113_715_96],
+    [0.077_754_64, 0.749_577_35, 0.172_668_02],
+    [0.064_669_20, 0.191_998_69, 0.743_332_11],
+];
+const BHS_ACES_TO_REC709: [[f64; 3]; 3] = [
+    [1.705_050_99, -0.621_792_12, -0.083_258_87],
+    [-0.130_256_42, 1.140_804_74, -0.010_548_32],
+    [-0.024_003_36, -0.128_968_98, 1.152_972_33],
+];
+const BHS_REC709_TO_ACES: [[f64; 3]; 3] = [
+    [0.613_097_40, 0.339_523_15, 0.047_379_45],
+    [0.070_193_72, 0.916_353_88, 0.013_452_40],
+    [0.020_615_59, 0.109_569_77, 0.869_814_63],
+];
+
+fn bhs_u4_to_rec709(space: BhsU4Space) -> &'static [[f64; 3]; 3] {
+    match space {
+        BhsU4Space::Rec709 => &IDENTITY_3,
+        BhsU4Space::DaVinci => &BHS_DWG_TO_REC709,
+        BhsU4Space::AcesCct => &BHS_ACES_TO_REC709,
+    }
+}
+
+fn bhs_u4_from_rec709(space: BhsU4Space) -> &'static [[f64; 3]; 3] {
+    match space {
+        BhsU4Space::Rec709 => &IDENTITY_3,
+        BhsU4Space::DaVinci => &BHS_REC709_TO_DWG,
+        BhsU4Space::AcesCct => &BHS_REC709_TO_ACES,
+    }
+}
+
+const IDENTITY_3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+#[inline]
+fn bhs_u4_unroll(v: f64) -> f64 {
+    if v <= 0.0 {
+        v * 1.333_333_3
+    } else if v >= 1.0 {
+        28.0 + (v - 1.0) * 588.0
+    } else {
+        1.4 * v / (1.05 - v)
+    }
+}
+
+#[inline]
+fn bhs_u4_roll(v: f64) -> f64 {
+    if v <= 0.0 {
+        v * 0.75
+    } else if v >= 28.0 {
+        1.0 + (v - 28.0) / 588.0
+    } else {
+        1.05 * v / (v + 1.4)
+    }
+}
+
+#[inline]
+fn bhs_u4_curve(d: f64, threshold: f64, reach: f64) -> f64 {
+    if d < threshold {
+        return d;
+    }
+    let power = 1.2;
+    let scale = (reach - threshold)
+        / (((1.0 - threshold) / (reach - threshold)).powf(-power) - 1.0).powf(1.0 / power);
+    let normalized = (d - threshold) / scale;
+    threshold + scale * normalized / (1.0 + normalized.powf(power)).powf(1.0 / power)
+}
+
+#[inline]
+fn bhs_u4_gamut(rgb: [f64; 3], threshold: f64, reach: f64) -> [f64; 3] {
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    if peak <= 1.0e-6 {
+        return rgb;
+    }
+    rgb.map(|channel| {
+        let distance = (peak - channel) / peak;
+        peak - bhs_u4_curve(distance, threshold, reach) * peak
+    })
+}
+
+fn bhs_u4_compress(u4: BhsU4, rgb: [f64; 3]) -> [f64; 3] {
+    if u4.amount == 0.0 {
+        return rgb;
+    }
+    let working = mat_vec(&u4.output_to_working, rgb);
+    let converted = mat_vec(bhs_u4_to_rec709(u4.space), working);
+    let source = if u4.space == BhsU4Space::Rec709 {
+        converted.map(bhs_u4_unroll)
+    } else {
+        converted
+    };
+    let compressed = bhs_u4_gamut(source, u4.threshold, u4.reach);
+    let result = std::array::from_fn(|i| source[i] + (compressed[i] - source[i]) * u4.amount);
+    let moved = (0..3).map(|i| (result[i] - source[i]).abs()).sum::<f64>();
+    let reference = source[0].max(source[1]).max(source[2]).max(0.01);
+    let working_result = if u4.show_affected && moved > 0.002 * reference {
+        let marker = [0.92_f64, 0.12, 0.80].map(|v| bhs_u4_unroll(v.powf(2.4)));
+        let marker = mat_vec(bhs_u4_from_rec709(u4.space), marker);
+        if u4.space == BhsU4Space::Rec709 {
+            marker.map(bhs_u4_roll)
+        } else {
+            marker
+        }
+    } else if u4.space == BhsU4Space::Rec709 {
+        result.map(bhs_u4_roll)
+    } else {
+        mat_vec(bhs_u4_from_rec709(u4.space), result)
+    };
+    mat_vec(&u4.working_to_output, working_result)
 }
 
 #[inline]
@@ -190,6 +306,53 @@ enum Kind {
     AcesRgc,
     /// Perceptual chroma reduction against a `C_max(L, h)` table.
     Perceptual(Space),
+    BhsU4(BhsU4),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BhsU4Space {
+    Rec709,
+    DaVinci,
+    AcesCct,
+}
+
+impl BhsU4Space {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "davinci_wide_gamut" => Self::DaVinci,
+            "acescct" => Self::AcesCct,
+            _ => Self::Rec709,
+        }
+    }
+
+    fn working(self) -> &'static RgbColourspace {
+        match self {
+            Self::Rec709 => &spektrafilm_math::colorspace::SRGB,
+            Self::DaVinci => {
+                RgbColourspace::find("DaVinci Wide Gamut").expect("DaVinci Wide Gamut exists")
+            }
+            Self::AcesCct => RgbColourspace::find("ACEScg").expect("ACEScg exists"),
+        }
+    }
+
+    fn gpu_key(self) -> u32 {
+        match self {
+            Self::Rec709 => 0,
+            Self::DaVinci => 1,
+            Self::AcesCct => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct BhsU4 {
+    space: BhsU4Space,
+    amount: f64,
+    threshold: f64,
+    reach: f64,
+    show_affected: bool,
+    output_to_working: [[f64; 3]; 3],
+    working_to_output: [[f64; 3]; 3],
 }
 
 /// Pre-computed output gamut compressor for a fixed output color space.
@@ -249,6 +412,32 @@ impl OutputGamutCompress {
         let lightness = params
             .lightness_compression
             .map(|l| (f64::from(l[0]), f64::from(l[1]), f64::from(l[2])));
+        if params.algorithm == "bhs_u4" {
+            let space = BhsU4Space::from_key(&params.bhs_u4.working_space);
+            let working = space.working();
+            return Self {
+                kind: Kind::BhsU4(BhsU4 {
+                    space,
+                    amount: f64::from(params.bhs_u4.amount.clamp(0.0, 1.0)),
+                    threshold: f64::from(params.bhs_u4.threshold.clamp(0.5, 0.95)),
+                    reach: f64::from(params.bhs_u4.reach.clamp(1.05, 2.5)),
+                    show_affected: params.bhs_u4.show_affected,
+                    output_to_working: spektrafilm_math::colorspace::icc_rgb_to_rgb(
+                        output, working,
+                    ),
+                    working_to_output: spektrafilm_math::colorspace::icc_rgb_to_rgb(
+                        working, output,
+                    ),
+                }),
+                output,
+                knee,
+                lightness: None,
+                l_white: 1.0,
+                l_min: 0.0,
+                l_max: 1.0,
+                cmax: Arc::new(Vec::new()),
+            };
+        }
         // aces_rgc is per-channel in RGB (no perceptual space / table / lightness).
         if params.algorithm == "aces_rgc" {
             return Self {
@@ -311,12 +500,24 @@ impl OutputGamutCompress {
     /// and the baked `C_max` table). `None` when the compressor is off —
     /// callers skip the pass entirely.
     pub fn gpu_params(&self) -> Option<spektrafilm_gpu::GamutGpuParams<'_>> {
-        let mode = match self.kind {
+        let (mode, bhs_u4) = match self.kind {
             Kind::Off => return None,
-            Kind::AcesRgc => 0,
-            Kind::Perceptual(Space::Oklch) => 1,
-            Kind::Perceptual(Space::Oklrab) => 2,
-            Kind::Perceptual(Space::Cam16ucs) => 3,
+            Kind::AcesRgc => (0, None),
+            Kind::Perceptual(Space::Oklch) => (1, None),
+            Kind::Perceptual(Space::Oklrab) => (2, None),
+            Kind::Perceptual(Space::Cam16ucs) => (3, None),
+            Kind::BhsU4(u4) => (
+                4,
+                Some(spektrafilm_gpu::BhsU4GpuParams {
+                    amount: u4.amount as f32,
+                    threshold: u4.threshold as f32,
+                    reach: u4.reach as f32,
+                    working_space: u4.space.gpu_key(),
+                    show_affected: u4.show_affected,
+                    output_to_working: spektrafilm_math::colorspace::mat_f32(u4.output_to_working),
+                    working_to_output: spektrafilm_math::colorspace::mat_f32(u4.working_to_output),
+                }),
+            ),
         };
         Some(spektrafilm_gpu::GamutGpuParams {
             mode,
@@ -334,6 +535,7 @@ impl OutputGamutCompress {
             xyz_to_rgb: spektrafilm_math::colorspace::mat_f32(self.output.xyz_to_rgb),
             cam16_d_rgb: self.output.cam16_d_rgb.map(|v| v as f32),
             cam16_a_w: self.output.cam16_a_w as f32,
+            bhs_u4,
         })
     }
 
@@ -371,6 +573,7 @@ impl OutputGamutCompress {
             Kind::Off => return rgb,
             Kind::AcesRgc => return self.compress_aces_rgc(rgb),
             Kind::Perceptual(s) => s,
+            Kind::BhsU4(u4) => return bhs_u4_compress(u4, rgb),
         };
         let lab = space.to_perceptual(self.output, rgb);
         // One-sided lightness compression first (so C_max is looked up at the
@@ -595,7 +798,10 @@ fn cmax_table_cached(space: Space, cs: &'static RgbColourspace) -> Arc<Vec<f64>>
         return table;
     }
     let table = Arc::new(build_cmax_table(space, cs));
-    cache.lock().expect("lock poisoned").insert(key, table.clone());
+    cache
+        .lock()
+        .expect("lock poisoned")
+        .insert(key, table.clone());
     table
 }
 
@@ -645,6 +851,7 @@ mod tests {
             algorithm: algorithm.into(),
             knee: [0.0, 1.0, 6.0],
             lightness_compression: Some([0.7, 1.0, 2.2]),
+            ..Default::default()
         };
         OutputGamutCompress::build(&params, "sRGB")
     }
@@ -811,5 +1018,78 @@ mod tests {
         let comp = OutputGamutCompress::build(&params, "sRGB");
         assert!(!comp.is_active());
         assert_eq!(comp.compress([1.7, 0.0, 0.3]), [1.7, 0.0, 0.3]);
+    }
+
+    #[test]
+    fn bhs_u4_defaults_and_neutral_amount_are_identity() {
+        let params = OutputGamutCompressParams {
+            algorithm: "bhs_u4".into(),
+            bhs_u4: crate::params::BhsU4Params {
+                amount: 0.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let comp = OutputGamutCompress::build(&params, "sRGB");
+        assert!(comp.is_active());
+        let input = [0.24, 0.48, 1.16];
+        assert_eq!(comp.compress(input), input);
+        assert_eq!(params.bhs_u4.working_space, "rec709");
+        assert_eq!(params.bhs_u4.amount, 0.0);
+        assert_eq!(params.bhs_u4.threshold, 0.80);
+        assert_eq!(params.bhs_u4.reach, 1.40);
+    }
+
+    #[test]
+    fn bhs_u4_compresses_saturated_values_and_marks_affected_pixels() {
+        let params = OutputGamutCompressParams {
+            algorithm: "bhs_u4".into(),
+            ..Default::default()
+        };
+        let normal = OutputGamutCompress::build(&params, "sRGB");
+        let input = [0.02, 0.18, 1.0];
+        let output = normal.compress(input);
+        assert!(output[0] > input[0]);
+        assert!(output[1] > input[1]);
+        assert!((output[2] - input[2]).abs() < 1e-12);
+
+        let marked = OutputGamutCompress::build(
+            &OutputGamutCompressParams {
+                bhs_u4: crate::params::BhsU4Params {
+                    show_affected: true,
+                    ..Default::default()
+                },
+                ..params
+            },
+            "sRGB",
+        );
+        let marker = marked.compress(input);
+        assert!(
+            marker[0] > 0.8 && marker[2] > 0.5 && marker[1] < 0.01,
+            "{marker:?}"
+        );
+    }
+
+    #[test]
+    fn bhs_u4_amount_and_threshold_follow_visible_control_direction() {
+        let input = [0.3, 0.55, 1.0];
+        let with = |amount, threshold| {
+            OutputGamutCompress::build(
+                &OutputGamutCompressParams {
+                    algorithm: "bhs_u4".into(),
+                    bhs_u4: crate::params::BhsU4Params {
+                        amount,
+                        threshold,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "sRGB",
+            )
+            .compress(input)
+        };
+        let moved = |value: [f64; 3]| (0..3).map(|i| (value[i] - input[i]).abs()).sum::<f64>();
+        assert!(moved(with(1.0, 0.8)) > moved(with(0.5, 0.8)));
+        assert!(moved(with(1.0, 0.5)) > moved(with(1.0, 0.9)));
     }
 }

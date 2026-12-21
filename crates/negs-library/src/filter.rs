@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 
 /// Rating choice in the filter menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[expect(clippy::exhaustive_enums, reason = "closed rating filter matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed rating filter matched exhaustively in app"
+)]
 pub enum RatingFilter {
     /// Any rating.
     #[default]
@@ -34,10 +37,15 @@ impl RatingFilter {
 
 /// Flag choice in the filter menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[expect(clippy::exhaustive_enums, reason = "closed flag filter matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed flag filter matched exhaustively in app"
+)]
 pub enum FlagFilter {
     /// Picked photographs.
     Pick,
+    /// Maybe photographs.
+    Maybe,
     /// Photographs without a flag.
     Unflagged,
     /// Rejected photographs.
@@ -46,11 +54,17 @@ pub enum FlagFilter {
 
 impl FlagFilter {
     /// In the menu's order, with its words.
-    pub const CHOICES: [(FlagFilter, &'static str); 3] = [(FlagFilter::Pick, "Picks"), (FlagFilter::Unflagged, "Unflagged"), (FlagFilter::Reject, "Rejected")];
+    pub const CHOICES: [(FlagFilter, &'static str); 4] = [
+        (FlagFilter::Pick, "Picks"),
+        (FlagFilter::Maybe, "Maybe"),
+        (FlagFilter::Unflagged, "Unflagged"),
+        (FlagFilter::Reject, "Rejected"),
+    ];
 
     fn of(flag: Option<Flag>) -> FlagFilter {
         match flag {
             Some(Flag::Pick) => FlagFilter::Pick,
+            Some(Flag::Maybe) => FlagFilter::Maybe,
             Some(Flag::Reject) => FlagFilter::Reject,
             None => FlagFilter::Unflagged,
         }
@@ -59,6 +73,7 @@ impl FlagFilter {
     fn key(self) -> &'static str {
         match self {
             FlagFilter::Pick => "pick",
+            FlagFilter::Maybe => "maybe",
             FlagFilter::Unflagged => "unflagged",
             FlagFilter::Reject => "reject",
         }
@@ -67,7 +82,10 @@ impl FlagFilter {
 
 /// Edited-state choice in the filter menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[expect(clippy::exhaustive_enums, reason = "closed edits filter matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed edits filter matched exhaustively in app"
+)]
 pub enum EditsFilter {
     /// Any edits state.
     #[default]
@@ -121,7 +139,9 @@ impl Filter {
 
     /// Whether `summary` passes every filter choice.
     pub fn includes(&self, summary: &Summary) -> bool {
-        Self::rating_matches(self.rating, summary) && self.flag_matches(summary) && Self::edits_matches(self.edits, summary)
+        Self::rating_matches(self.rating, summary)
+            && self.flag_matches(summary)
+            && Self::edits_matches(self.edits, summary)
     }
 
     fn rating_matches(rating: RatingFilter, summary: &Summary) -> bool {
@@ -154,21 +174,35 @@ impl Filter {
     /// Edited and Unedited exclude each other; choosing the one that's on
     /// turns it off.
     pub fn toggle_edits(&mut self, choice: EditsFilter) {
-        self.edits = if self.edits == choice { EditsFilter::Any } else { choice };
+        self.edits = if self.edits == choice {
+            EditsFilter::Any
+        } else {
+            choice
+        };
     }
 
     /// What the filter lets through, as the sheet's sentence says it:
     /// "rated *★★★ or more*", "*picks or rejected*", "*edited*".
     pub fn words(&self) -> Vec<FilterWord> {
         let mut parts = Vec::new();
-        let part = |lead: &str, word: String| FilterWord { lead: lead.into(), word };
+        let part = |lead: &str, word: String| FilterWord {
+            lead: lead.into(),
+            word,
+        };
         match self.rating {
             RatingFilter::Any => {}
             RatingFilter::AtLeast(5) => parts.push(part("rated ", "★★★★★".into())),
-            RatingFilter::AtLeast(stars) => parts.push(part("rated ", format!("{} or more", "★".repeat(usize::from(stars))))),
+            RatingFilter::AtLeast(stars) => parts.push(part(
+                "rated ",
+                format!("{} or more", "★".repeat(usize::from(stars))),
+            )),
             RatingFilter::Unrated => parts.push(part("", "unrated".into())),
         }
-        let flags: Vec<String> = FlagFilter::CHOICES.iter().filter(|(f, _)| self.flags.contains(f)).map(|(_, t)| t.to_lowercase()).collect();
+        let flags: Vec<String> = FlagFilter::CHOICES
+            .iter()
+            .filter(|(f, _)| self.flags.contains(f))
+            .map(|(_, t)| t.to_lowercase())
+            .collect();
         if !flags.is_empty() {
             parts.push(part("", flags.join(" or ")));
         }
@@ -195,8 +229,11 @@ impl Filter {
                     }
                 }
             }
-            if rating && edits
-                && let Some(index) = FlagFilter::CHOICES.iter().position(|(flag, _)| *flag == FlagFilter::of(summary.flag))
+            if rating
+                && edits
+                && let Some(index) = FlagFilter::CHOICES
+                    .iter()
+                    .position(|(flag, _)| *flag == FlagFilter::of(summary.flag))
             {
                 counts.flags[index] += 1;
             }
@@ -231,7 +268,10 @@ impl Filter {
     pub fn to_json(&self) -> Json {
         let rating = match self.rating {
             RatingFilter::Any => Json::from_pairs([("any", Json::object())]),
-            RatingFilter::AtLeast(n) => Json::from_pairs([("atLeast", Json::from_pairs([("_0", Json::from(i64::from(n)))]))]),
+            RatingFilter::AtLeast(n) => Json::from_pairs([(
+                "atLeast",
+                Json::from_pairs([("_0", Json::from(i64::from(n)))]),
+            )]),
             RatingFilter::Unrated => Json::from_pairs([("unrated", Json::object())]),
         };
         let edits = match self.edits {
@@ -241,7 +281,10 @@ impl Filter {
         };
         Json::from_pairs([
             ("rating", rating),
-            ("flags", Json::Array(self.flags.iter().map(|f| Json::string(f.key())).collect())),
+            (
+                "flags",
+                Json::Array(self.flags.iter().map(|f| Json::string(f.key())).collect()),
+            ),
             ("edits", Json::string(edits)),
         ])
     }
@@ -251,20 +294,32 @@ impl Filter {
     pub fn from_json(json: &Json) -> Filter {
         let mut filter = Filter::default();
         let rating = json.get("rating");
-        if rating.as_object().is_some_and(|o| o.contains_key("unrated")) {
+        if rating
+            .as_object()
+            .is_some_and(|o| o.contains_key("unrated"))
+        {
             filter.rating = RatingFilter::Unrated;
-        } else if let Some(n) = rating.at("atLeast._0").as_integer().filter(|n| (1..=5).contains(n)) {
+        } else if let Some(n) = rating
+            .at("atLeast._0")
+            .as_integer()
+            .filter(|n| (1..=5).contains(n))
+        {
             filter.rating = RatingFilter::AtLeast(u8::try_from(n).unwrap_or(1));
         }
         for flag in json.get("flags").as_array().into_iter().flatten() {
-            if let Some((f, _)) = FlagFilter::CHOICES.iter().find(|(f, _)| Some(f.key()) == flag.as_str()) {
+            if let Some((f, _)) = FlagFilter::CHOICES
+                .iter()
+                .find(|(f, _)| Some(f.key()) == flag.as_str())
+            {
                 filter.flags.insert(*f);
             }
         }
         let edits = json.get("edits").as_str();
         filter.edits = if edits == Some("unedited") {
             EditsFilter::Unedited
-        } else if edits == Some("edited") || (edits.is_none() && json.get("editedOnly") == &Json::Bool(true)) {
+        } else if edits == Some("edited")
+            || (edits.is_none() && json.get("editedOnly") == &Json::Bool(true))
+        {
             EditsFilter::Edited
         } else {
             EditsFilter::Any
@@ -275,17 +330,28 @@ impl Filter {
 
 /// "1 photograph", "12 photographs".
 pub fn photographs(count: usize) -> String {
-    if count == 1 { "1 photograph".into() } else { format!("{count} photographs") }
+    if count == 1 {
+        "1 photograph".into()
+    } else {
+        format!("{count} photographs")
+    }
 }
 
 /// The grid foot's count: "12 photographs · 1 selected", or "4 of 12
 /// photographs" while filtered.
-#[expect(clippy::fn_params_excessive_bools, reason = "single flag selects filtered wording")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "single flag selects filtered wording"
+)]
 pub fn count_words(shown: usize, total: usize, selected: usize, filtered: bool) -> String {
     if filtered {
         return format!("{shown} of {}", photographs(total));
     }
-    if selected > 0 { format!("{} · {selected} selected", photographs(total)) } else { photographs(total) }
+    if selected > 0 {
+        format!("{} · {selected} selected", photographs(total))
+    } else {
+        photographs(total)
+    }
 }
 
 #[cfg(test)]
@@ -295,36 +361,92 @@ mod tests {
     #[test]
     fn filter_rules() {
         let unrated = Summary::default();
-        let three = Summary { rating: 3, ..Summary::default() };
-        let five_pick = Summary { rating: 5, flag: Some(Flag::Pick), ..Summary::default() };
-        let reject = Summary { rating: 4, flag: Some(Flag::Reject), ..Summary::default() };
-        let edited = Summary { edited: true, ..Summary::default() };
+        let three = Summary {
+            rating: 3,
+            ..Summary::default()
+        };
+        let five_pick = Summary {
+            rating: 5,
+            flag: Some(Flag::Pick),
+            ..Summary::default()
+        };
+        let reject = Summary {
+            rating: 4,
+            flag: Some(Flag::Reject),
+            ..Summary::default()
+        };
+        let edited = Summary {
+            edited: true,
+            ..Summary::default()
+        };
         let all = [&unrated, &three, &five_pick, &reject, &edited];
         let mut filter = Filter::default();
         assert!(!filter.active());
-        assert!(all.iter().all(|s| filter.includes(s)), "everything shows by default, rejects too");
+        assert!(
+            all.iter().all(|s| filter.includes(s)),
+            "everything shows by default, rejects too"
+        );
         filter.rating = RatingFilter::AtLeast(3);
-        assert_eq!(all.map(|s| filter.includes(s)), [false, true, true, true, false]);
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [false, true, true, true, false]
+        );
         filter.rating = RatingFilter::AtLeast(5);
-        assert_eq!(all.map(|s| filter.includes(s)), [false, false, true, false, false]);
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [false, false, true, false, false]
+        );
         filter.rating = RatingFilter::Unrated;
-        assert_eq!(all.map(|s| filter.includes(s)), [true, false, false, false, true]);
-        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick, FlagFilter::Unflagged]), ..Filter::default() };
-        assert_eq!(all.map(|s| filter.includes(s)), [true, true, true, false, true]);
-        let filter = Filter { edits: EditsFilter::Edited, ..Filter::default() };
-        assert_eq!(all.map(|s| filter.includes(s)), [false, false, false, false, true]);
-        let filter = Filter { edits: EditsFilter::Unedited, ..Filter::default() };
-        assert_eq!(all.map(|s| filter.includes(s)), [true, true, true, true, false]);
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [true, false, false, false, true]
+        );
+        let filter = Filter {
+            flags: BTreeSet::from([FlagFilter::Pick, FlagFilter::Unflagged]),
+            ..Filter::default()
+        };
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [true, true, true, false, true]
+        );
+        let filter = Filter {
+            edits: EditsFilter::Edited,
+            ..Filter::default()
+        };
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [false, false, false, false, true]
+        );
+        let filter = Filter {
+            edits: EditsFilter::Unedited,
+            ..Filter::default()
+        };
+        assert_eq!(
+            all.map(|s| filter.includes(s)),
+            [true, true, true, true, false]
+        );
     }
 
     #[test]
     fn counts_each_choice_under_the_others() {
         let summaries = [
             Summary::default(),
-            Summary { rating: 3, flag: Some(Flag::Pick), edited: true, ..Summary::default() },
-            Summary { rating: 5, flag: Some(Flag::Reject), ..Summary::default() },
+            Summary {
+                rating: 3,
+                flag: Some(Flag::Pick),
+                edited: true,
+                ..Summary::default()
+            },
+            Summary {
+                rating: 5,
+                flag: Some(Flag::Reject),
+                ..Summary::default()
+            },
         ];
-        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        let filter = Filter {
+            flags: BTreeSet::from([FlagFilter::Pick]),
+            ..Filter::default()
+        };
         let counts = filter.counts(summaries.into_iter());
         assert_eq!(counts.flags, [1, 1, 1], "each flag's own count");
         assert_eq!(counts.ratings[0], 1, "any rating, picks only");
@@ -337,79 +459,206 @@ mod tests {
     fn counts_match_what_each_choice_would_show() {
         let summaries = [
             Summary::default(),
-            Summary { rating: 1, ..Summary::default() },
-            Summary { rating: 3, flag: Some(Flag::Pick), edited: true, ..Summary::default() },
-            Summary { rating: 5, flag: Some(Flag::Reject), edited: true, ..Summary::default() },
-            Summary { rating: 2, flag: None, ..Summary::default() },
+            Summary {
+                rating: 1,
+                ..Summary::default()
+            },
+            Summary {
+                rating: 3,
+                flag: Some(Flag::Pick),
+                edited: true,
+                ..Summary::default()
+            },
+            Summary {
+                rating: 5,
+                flag: Some(Flag::Reject),
+                edited: true,
+                ..Summary::default()
+            },
+            Summary {
+                rating: 2,
+                flag: None,
+                ..Summary::default()
+            },
         ];
         let filters = [
             Filter::default(),
-            Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() },
-            Filter { rating: RatingFilter::AtLeast(2), ..Filter::default() },
+            Filter {
+                flags: BTreeSet::from([FlagFilter::Pick]),
+                ..Filter::default()
+            },
+            Filter {
+                rating: RatingFilter::AtLeast(2),
+                ..Filter::default()
+            },
             Filter {
                 rating: RatingFilter::Unrated,
                 flags: BTreeSet::from([FlagFilter::Unflagged, FlagFilter::Reject]),
                 edits: EditsFilter::Edited,
             },
-            Filter { edits: EditsFilter::Unedited, ..Filter::default() },
+            Filter {
+                edits: EditsFilter::Unedited,
+                ..Filter::default()
+            },
             Filter {
                 rating: RatingFilter::AtLeast(1),
                 flags: BTreeSet::from([FlagFilter::Pick, FlagFilter::Reject]),
                 ..Filter::default()
             },
         ];
-        let shown = |filter: &Filter| summaries.iter().filter(|summary| filter.includes(summary)).count();
+        let shown = |filter: &Filter| {
+            summaries
+                .iter()
+                .filter(|summary| filter.includes(summary))
+                .count()
+        };
         for filter in &filters {
             let counts = filter.counts(summaries.iter().cloned());
             for (index, (rating, _)) in Filter::rating_choices().iter().enumerate() {
-                let choice = Filter { rating: *rating, ..filter.clone() };
-                assert_eq!(counts.ratings[index], shown(&choice), "{filter:?} rating {rating:?}");
+                let choice = Filter {
+                    rating: *rating,
+                    ..filter.clone()
+                };
+                assert_eq!(
+                    counts.ratings[index],
+                    shown(&choice),
+                    "{filter:?} rating {rating:?}"
+                );
             }
             for (index, (flag, _)) in FlagFilter::CHOICES.iter().enumerate() {
-                let choice = Filter { flags: BTreeSet::from([*flag]), ..filter.clone() };
-                assert_eq!(counts.flags[index], shown(&choice), "{filter:?} flag {flag:?}");
+                let choice = Filter {
+                    flags: BTreeSet::from([*flag]),
+                    ..filter.clone()
+                };
+                assert_eq!(
+                    counts.flags[index],
+                    shown(&choice),
+                    "{filter:?} flag {flag:?}"
+                );
             }
-            assert_eq!(counts.edited, shown(&Filter { edits: EditsFilter::Edited, ..filter.clone() }), "{filter:?} edited");
-            assert_eq!(counts.unedited, shown(&Filter { edits: EditsFilter::Unedited, ..filter.clone() }), "{filter:?} unedited");
+            assert_eq!(
+                counts.edited,
+                shown(&Filter {
+                    edits: EditsFilter::Edited,
+                    ..filter.clone()
+                }),
+                "{filter:?} edited"
+            );
+            assert_eq!(
+                counts.unedited,
+                shown(&Filter {
+                    edits: EditsFilter::Unedited,
+                    ..filter.clone()
+                }),
+                "{filter:?} unedited"
+            );
         }
     }
 
     #[test]
     fn a_second_flag_widens_the_sheet() {
         let summaries = [
-            Summary { flag: Some(Flag::Pick), ..Summary::default() },
-            Summary { flag: Some(Flag::Reject), ..Summary::default() },
+            Summary {
+                flag: Some(Flag::Pick),
+                ..Summary::default()
+            },
+            Summary {
+                flag: Some(Flag::Reject),
+                ..Summary::default()
+            },
         ];
         let mut filter = Filter::default();
         filter.toggle_flag(FlagFilter::Pick);
-        assert_eq!(summaries.iter().filter(|summary| filter.includes(summary)).count(), 1);
+        assert_eq!(
+            summaries
+                .iter()
+                .filter(|summary| filter.includes(summary))
+                .count(),
+            1
+        );
         filter.toggle_flag(FlagFilter::Reject);
-        assert_eq!(summaries.iter().filter(|summary| filter.includes(summary)).count(), 2, "flags combine");
+        assert_eq!(
+            summaries
+                .iter()
+                .filter(|summary| filter.includes(summary))
+                .count(),
+            2,
+            "flags combine"
+        );
     }
 
     #[test]
     fn words_as_the_sheet_says_them() {
-        let filter = Filter { rating: RatingFilter::AtLeast(3), flags: BTreeSet::from([FlagFilter::Reject, FlagFilter::Pick]), edits: EditsFilter::Edited };
-        let words: Vec<(String, String)> = filter.words().into_iter().map(|w| (w.lead, w.word)).collect();
+        let filter = Filter {
+            rating: RatingFilter::AtLeast(3),
+            flags: BTreeSet::from([FlagFilter::Reject, FlagFilter::Pick]),
+            edits: EditsFilter::Edited,
+        };
+        let words: Vec<(String, String)> = filter
+            .words()
+            .into_iter()
+            .map(|w| (w.lead, w.word))
+            .collect();
         assert_eq!(
             words,
-            vec![("rated ".into(), "★★★ or more".into()), (String::new(), "picks or rejected".into()), (String::new(), "edited".into())]
+            vec![
+                ("rated ".into(), "★★★ or more".into()),
+                (String::new(), "picks or rejected".into()),
+                (String::new(), "edited".into())
+            ]
         );
-        assert_eq!(Filter { rating: RatingFilter::AtLeast(5), ..Filter::default() }.words()[0].word, "★★★★★");
+        assert_eq!(
+            Filter {
+                rating: RatingFilter::AtLeast(5),
+                ..Filter::default()
+            }
+            .words()[0]
+                .word,
+            "★★★★★"
+        );
         assert_eq!(count_words(4, 12, 0, true), "4 of 12 photographs");
         assert_eq!(count_words(12, 12, 1, false), "12 photographs · 1 selected");
         assert_eq!(count_words(1, 1, 0, false), "1 photograph");
-        let titles: Vec<String> = Filter::rating_choices().into_iter().map(|(_, t)| t).collect();
-        assert_eq!(titles, ["Any Rating", "≥ ★", "≥ ★★", "≥ ★★★", "≥ ★★★★", "★★★★★", "Unrated Only"]);
+        let titles: Vec<String> = Filter::rating_choices()
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Any Rating",
+                "≥ ★",
+                "≥ ★★",
+                "≥ ★★★",
+                "≥ ★★★★",
+                "★★★★★",
+                "Unrated Only"
+            ]
+        );
     }
 
     #[test]
     fn the_filter_is_remembered_in_the_macs_form() {
-        let filter = Filter { rating: RatingFilter::AtLeast(2), flags: BTreeSet::from([FlagFilter::Reject]), edits: EditsFilter::Unedited };
-        assert_eq!(filter.to_json().to_compact_sorted(), r#"{"edits":"unedited","flags":["reject"],"rating":{"atLeast":{"_0":2}}}"#);
+        let filter = Filter {
+            rating: RatingFilter::AtLeast(2),
+            flags: BTreeSet::from([FlagFilter::Reject]),
+            edits: EditsFilter::Unedited,
+        };
+        assert_eq!(
+            filter.to_json().to_compact_sorted(),
+            r#"{"edits":"unedited","flags":["reject"],"rating":{"atLeast":{"_0":2}}}"#
+        );
         assert_eq!(Filter::from_json(&filter.to_json()), filter);
-        let old = Json::parse(br#"{"rating":{"any":{}},"flags":["pick"],"editedOnly":true}"#).unwrap();
-        assert_eq!(Filter::from_json(&old), Filter { flags: BTreeSet::from([FlagFilter::Pick]), edits: EditsFilter::Edited, ..Filter::default() });
+        let old =
+            Json::parse(br#"{"rating":{"any":{}},"flags":["pick"],"editedOnly":true}"#).unwrap();
+        assert_eq!(
+            Filter::from_json(&old),
+            Filter {
+                flags: BTreeSet::from([FlagFilter::Pick]),
+                edits: EditsFilter::Edited,
+                ..Filter::default()
+            }
+        );
         let mut toggled = Filter::default();
         toggled.toggle_edits(EditsFilter::Edited);
         toggled.toggle_edits(EditsFilter::Edited);

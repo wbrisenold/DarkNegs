@@ -808,7 +808,11 @@ pub(crate) mod tests {
         for r in 0..3 {
             for g in 0..3 {
                 for b in 0..3 {
-                    table.extend(f([f64::from(r) / 2.0, f64::from(g) / 2.0, f64::from(b) / 2.0]));
+                    table.extend(f([
+                        f64::from(r) / 2.0,
+                        f64::from(g) / 2.0,
+                        f64::from(b) / 2.0,
+                    ]));
                 }
             }
         }

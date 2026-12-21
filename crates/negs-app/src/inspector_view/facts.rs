@@ -258,6 +258,7 @@ pub struct Prefs<'a> {
     pub lab_all_controls: bool,
     /// The modules and sections whose "N more" was clicked, comma-separated.
     pub more_adjustments: &'a str,
+    pub panel_tabs: &'a str,
     /// Match camera brightness for new photographs.
     pub match_new_photos: bool,
     /// The last save's choices, for the preview's space and the Export foot.
@@ -312,6 +313,10 @@ pub struct InspectorFacts<'a> {
     pub is_raw: bool,
     /// The RAW's decode found corrections for its lens.
     pub lens_supported: bool,
+    /// Pixels in linear highlight range during last RAW decode.
+    pub highlight_range_pixels: usize,
+    /// Native decoder recovery ran for last RAW decode.
+    pub native_highlight_reconstruction: bool,
     /// A photograph is open.
     pub has_source: bool,
     /// The shown photograph's size after cropping, before rotation; zero

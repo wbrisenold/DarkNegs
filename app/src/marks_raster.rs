@@ -917,7 +917,7 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
 /// Writes row `y`'s `spans` into `field`, over the pixel runs they cover. The
 /// spans keep the order coverage made them, so the sums land as they always
 /// have; the runs are their pixel extent, sorted and merged.
-fn fill(
+pub fn fill(
     field: &mut Field,
     y: usize,
     runs: &mut Vec<(u32, u32)>,

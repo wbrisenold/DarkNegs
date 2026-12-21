@@ -744,6 +744,7 @@ const fn choice(title: &'static str, path: &'static str, options: &'static [&'st
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    Light,
     Camera,
     Film,
     Print,
@@ -1112,6 +1113,7 @@ pub const SPLIT_TONE: &[Adjustment] = &[
     slider("Master", "post.split_tone.master", 0.0, 2.0, 0.01),
     slider("Blend", "post.split_tone.blend", 0.0, 1.0, 0.01),
 ];
+
 /// Mac's Expand: black and white points remapped after the film look.
 pub const EXPAND_BLACKS: Adjustment = slider("Black Point", "post.film_expand.blacks", -20.0, 30.0, 0.1);
 pub const EXPAND_WHITES: Adjustment = slider("White Point", "post.film_expand.whites", 30.0, 120.0, 0.1);

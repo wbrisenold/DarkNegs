@@ -7,17 +7,17 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
+use negs_library::Flag;
 use negs_library::Item;
 use negs_library::cull::{Analysis, Cache, Filter, Settings};
-use negs_library::Flag;
 
 use super::{Model, dirty};
 use crate::cull as analyzer;
 use crate::host;
-use negs_cull::ranking::{RankItem, RankMetrics, top_percent_per_group};
+use negs_cull::ranking::{RankItem, RankMetrics, top_per_group, top_percent_per_group};
 
 /// The app version written into a sidecar a Pick Best makes.
 const APP: &str = env!("CARGO_PKG_VERSION");
@@ -61,8 +61,18 @@ impl Model {
     /// Applies the cache to the tree just read: a photograph whose path,
     /// size and modification date match an entry shows its old verdicts.
     pub fn cull_apply_cache(&mut self) {
-        let photos: Vec<(PathBuf, Option<u64>, Option<std::time::SystemTime>)> =
-            self.browse.photos().iter().map(|photo| (photo.file.path.clone(), photo.file.size, photo.file.modified)).collect();
+        let photos: Vec<(PathBuf, Option<u64>, Option<std::time::SystemTime>)> = self
+            .browse
+            .photos()
+            .iter()
+            .map(|photo| {
+                (
+                    photo.file.path.clone(),
+                    photo.file.size,
+                    photo.file.modified,
+                )
+            })
+            .collect();
         for (path, size, modified) in photos {
             let key = Cache::key(&path, size, modified);
             match self.cull.cache.entries.get(&key) {
@@ -78,7 +88,9 @@ impl Model {
             if photo.missing {
                 continue;
             }
-            let Some(analysis) = self.browse.analysis(&photo.file.path) else { continue };
+            let Some(analysis) = self.browse.analysis(&photo.file.path) else {
+                continue;
+            };
             let key = Cache::key(&photo.file.path, photo.file.size, photo.file.modified);
             self.cull.cache.entries.insert(key, analysis.clone());
         }
@@ -129,9 +141,19 @@ impl Model {
             .browse
             .photos()
             .iter()
-            .filter(|photo| !photo.missing && only.as_ref().is_none_or(|paths| paths.contains(&photo.file.path)))
+            .filter(|photo| {
+                !photo.missing
+                    && only
+                        .as_ref()
+                        .is_none_or(|paths| paths.contains(&photo.file.path))
+            })
             .filter(|photo| force || self.browse.analysis(&photo.file.path).is_none())
-            .map(|photo| (photo.file.path.clone(), Cache::key(&photo.file.path, photo.file.size, photo.file.modified)))
+            .map(|photo| {
+                (
+                    photo.file.path.clone(),
+                    Cache::key(&photo.file.path, photo.file.size, photo.file.modified),
+                )
+            })
             .collect();
         if jobs.is_empty() {
             self.cull_regroup();
@@ -159,33 +181,42 @@ impl Model {
             let cancel = cancel.clone();
             let inbox = inbox.clone();
             let worker_left = left.clone();
-            let spawned = std::thread::Builder::new().name(format!("cull-{worker}")).spawn(move || {
-                // WIC on Windows, nothing elsewhere.
-                crate::thumbnail::com_thread();
-                // The worker's two frame buffers, kept for every photograph
-                // it measures.
-                let mut scratch = analyzer::Scratch::default();
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
+            let spawned = std::thread::Builder::new()
+                .name(format!("cull-{worker}"))
+                .spawn(move || {
+                    // WIC on Windows, nothing elsewhere.
+                    crate::thumbnail::com_thread();
+                    // The worker's two frame buffers, kept for every photograph
+                    // it measures.
+                    let mut scratch = analyzer::Scratch::default();
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let index = cursor.fetch_add(1, Ordering::SeqCst);
+                        let Some((path, key)) = jobs.get(index).cloned() else {
+                            break;
+                        };
+                        let result = analyzer::analyze_frame_with(&path, &mut scratch);
+                        // Wake the UI thread only when the first frame lands: one
+                        // post applies the whole batch and syncs the sheet once.
+                        let mut waiting = inbox.lock().expect("lock poisoned");
+                        let wake = waiting.is_empty();
+                        waiting.push(CullFrame {
+                            generation,
+                            key,
+                            path,
+                            result,
+                        });
+                        drop(waiting);
+                        if wake {
+                            host::post(|model: &mut Model| model.cull_drain());
+                        }
                     }
-                    let index = cursor.fetch_add(1, Ordering::SeqCst);
-                    let Some((path, key)) = jobs.get(index).cloned() else { break };
-                    let result = analyzer::analyze_frame_with(&path, &mut scratch);
-                    // Wake the UI thread only when the first frame lands: one
-                    // post applies the whole batch and syncs the sheet once.
-                    let mut waiting = inbox.lock().expect("lock poisoned");
-                    let wake = waiting.is_empty();
-                    waiting.push(CullFrame { generation, key, path, result });
-                    drop(waiting);
-                    if wake {
-                        host::post(|model: &mut Model| model.cull_drain());
+                    if worker_left.fetch_sub(1, Ordering::SeqCst) == 1 {
+                        host::post(move |model: &mut Model| model.cull_finished(generation));
                     }
-                }
-                if worker_left.fetch_sub(1, Ordering::SeqCst) == 1 {
-                    host::post(move |model: &mut Model| model.cull_finished(generation));
-                }
-            });
+                });
             if spawned.is_err() {
                 left.fetch_sub(1, Ordering::SeqCst);
             } else {
@@ -275,7 +306,13 @@ impl Model {
                     return None;
                 }
                 let analysis = self.browse.analysis(&photo.file.path)?;
-                let timestamp = analysis.capture_timestamp.unwrap_or_else(|| photo.file.modified.map(negs_library::cull::seconds_of).unwrap_or(0));
+                let timestamp = analysis.capture_timestamp.unwrap_or_else(|| {
+                    photo
+                        .file
+                        .modified
+                        .map(negs_library::cull::seconds_of)
+                        .unwrap_or(0)
+                });
                 Some((photo.file.path.clone(), timestamp, analysis.phash.clone()))
             })
             .collect();
@@ -284,6 +321,10 @@ impl Model {
         }
         let settings = self.browse.settings().clone();
         let (duplicates, scenes) = analyzer::regroup(&entries, &settings);
+        let paths: Vec<PathBuf> = self.browse.photos().iter().map(|photo| photo.file.path.clone()).collect();
+        for path in paths {
+            self.browse.set_grouping(&path, None, None);
+        }
         for (path, duplicate) in &duplicates {
             let scene = scenes.get(path).cloned().flatten();
             self.browse.set_grouping(path, duplicate.clone(), scene);
@@ -322,9 +363,37 @@ impl Model {
         if members.len() < 2 {
             return false;
         }
-        let Some(best) = self.browse.best_duplicate(&photo.photo).map(|browsed| browsed.item()) else { return false };
-        let rejects: Vec<Item> = members.into_iter().filter(|member| *member != best).collect();
-        let (picked, first_failure) = self.browse.set_flag(std::slice::from_ref(&best), Some(Flag::Pick), APP);
+        let Some(best) = self
+            .browse
+            .best_duplicate(&photo.photo)
+            .map(|browsed| browsed.item())
+        else {
+            return false;
+        };
+        let best_flag = self
+            .browse
+            .photos()
+            .iter()
+            .find(|member| member.file.path == best.photo)
+            .and_then(|member| member.flag);
+        // Build a flag lookup from the current browse photos (path -> flag).
+        let flag_map: std::collections::HashMap<String, Option<Flag>> =
+            self.browse.photos().iter().map(|b| (b.file.path.to_str().unwrap_or("").to_string(), b.flag)).collect();
+        let rejects: Vec<Item> = members
+            .into_iter()
+            .filter(|member| {
+                let path_key = member.photo.to_str().unwrap_or("").to_string();
+                let f = flag_map.get(&path_key).copied().unwrap_or(None);
+                f != Some(Flag::Pick) && f != Some(Flag::Maybe)
+            })
+            .filter(|member| *member != best)
+            .collect();
+        if best_flag.is_some() && best_flag != Some(Flag::Reject) {
+            return false;
+        }
+        let (picked, first_failure) =
+            self.browse
+                .set_flag(std::slice::from_ref(&best), Some(Flag::Pick), APP);
         let (rejected, second_failure) = self.browse.set_flag(&rejects, Some(Flag::Reject), APP);
         if let Some(reason) = first_failure.or(second_failure) {
             self.error = Some(reason);
@@ -349,7 +418,14 @@ impl Model {
             .photos()
             .iter()
             .filter(|photo| !photo.missing)
-            .filter(|photo| self.browse.analysis(&photo.file.path).is_some_and(|analysis| negs_library::cull::is_blurry(analysis, &settings)))
+            .filter(|photo| {
+                photo.flag != Some(Flag::Pick) && photo.flag != Some(Flag::Maybe)
+            })
+            .filter(|photo| {
+                self.browse
+                    .analysis(&photo.file.path)
+                    .is_some_and(|analysis| negs_library::cull::is_blurry(analysis, &settings))
+            })
             .map(|photo| photo.item())
             .collect();
         if items.is_empty() {
@@ -368,25 +444,156 @@ impl Model {
     /// Pick top percentage independently in each stored scene, or folder when
     /// scene grouping is absent. Existing rejects stay untouched.
     pub fn cull_pick_top_percent(&mut self, percent: f64) {
-        let analyses: Vec<_> = self
+        let analyses = self.cull_rank_items();
+        let picks: Vec<Item> = top_percent_per_group(&analyses, percent)
+            .into_iter()
+            .map(|item| item.key)
+            .filter(|item| self.browse.photos().iter().find(|photo| photo.file.path == item.photo).is_some_and(|photo| photo.flag != Some(Flag::Reject)))
+            .collect();
+        self.cull_apply_picks(picks);
+    }
+
+    /// Pick Top per Scene using saved preferences: count when set, else
+    /// percent (default 25).
+    pub fn cull_pick_top(&mut self) {
+        if let Some(count) = self.prefs.library.cull_top_count {
+            self.cull_pick_top_count(count);
+        } else {
+            let percent = self.prefs.library.cull_top_percent.unwrap_or(25.0);
+            self.cull_pick_top_percent(percent);
+        }
+    }
+
+    /// Save Pick Top per Scene preferences.
+    pub fn cull_set_top(&mut self, percent: Option<f64>, count: Option<usize>) {
+        self.prefs.library.cull_top_percent = percent.map(|value| value.clamp(1.0, 100.0));
+        self.prefs.library.cull_top_count = count.map(|value| value.clamp(1, 20));
+        self.prefs.save();
+    }
+
+    /// Pick top `count` frames per scene/group by quality score.
+    pub fn cull_pick_top_count(&mut self, count: usize) {
+        let analyses = self.cull_rank_items();
+        let picks: Vec<Item> = top_per_group(&analyses, count)
+            .into_iter()
+            .map(|item| item.key)
+            .filter(|item| self.browse.photos().iter().find(|photo| photo.file.path == item.photo).is_some_and(|photo| photo.flag != Some(Flag::Reject)))
+            .collect();
+        self.cull_apply_picks(picks);
+    }
+
+    /// Pick the best frame in the selected frame's scene, leaving the rest
+    /// untouched. Returns whether anything changed.
+    pub fn cull_pick_best_in_scene(&mut self, photo: &Item) -> bool {
+        let Some(scene) = self
             .browse
+            .analysis(&photo.photo)
+            .and_then(|analysis| analysis.scene_group_id.clone())
+        else {
+            return false;
+        };
+        let members: Vec<&negs_library::browse::Browsed> = self
+            .browse
+            .photos()
+            .iter()
+            .filter(|candidate| {
+                !candidate.missing
+                    && self
+                        .browse
+                        .analysis(&candidate.file.path)
+                        .and_then(|analysis| analysis.scene_group_id.as_deref())
+                        == Some(scene.as_str())
+            })
+            .collect();
+        let Some(best) = members.iter().max_by(|a, b| {
+            let quality = |photo: &negs_library::browse::Browsed| {
+                self.browse.analysis(&photo.file.path).map(negs_library::cull::quality_score).unwrap_or(0.0)
+            };
+            quality(a).total_cmp(&quality(b))
+        }) else {
+            return false;
+        };
+        let best = best.item();
+        let (changed, failure) = self.browse.set_flag(std::slice::from_ref(&best), Some(Flag::Pick), APP);
+        if let Some(reason) = failure {
+            self.error = Some(reason);
+            self.mark(dirty::ERROR);
+        }
+        if changed > 0 {
+            self.after_browse_mark(&[best]);
+        }
+        changed > 0
+    }
+
+    /// Quality score for one frame, `0..=1`.
+    pub fn cull_quality(&self, photo: &std::path::Path) -> Option<negs_library::cull::Quality> {
+        self.browse.analysis(photo).map(negs_library::cull::quality)
+    }
+
+    /// Rank of one frame within its scene: `(rank, total)`, rank 1 = best.
+    pub fn cull_scene_rank(&self, photo: &std::path::Path) -> Option<(usize, usize)> {
+        let analysis = self.browse.analysis(photo)?;
+        let scene = analysis.scene_group_id.as_deref()?;
+        let mut scores: Vec<f64> = self
+            .browse
+            .photos()
+            .iter()
+            .filter(|candidate| {
+                self.browse
+                    .analysis(&candidate.file.path)
+                    .and_then(|analysis| analysis.scene_group_id.as_deref())
+                    == Some(scene)
+            })
+            .filter_map(|candidate| self.browse.analysis(&candidate.file.path).map(negs_library::cull::quality_score))
+            .collect();
+        if scores.is_empty() {
+            return None;
+        }
+        scores.sort_by(|a, b| b.total_cmp(a));
+        let mine = negs_library::cull::quality_score(analysis);
+        let rank = scores.iter().position(|score| (*score - mine).abs() < 1e-9).unwrap_or(scores.len() - 1) + 1;
+        Some((rank, scores.len()))
+    }
+
+    fn cull_rank_items(&self) -> Vec<RankItem<Item>> {
+        self.browse
             .photos()
             .iter()
             .filter(|photo| !photo.missing)
             .filter_map(|photo| {
                 let analysis = self.browse.analysis(&photo.file.path)?;
-                let blur = analysis.blur.as_ref()?;
-                let sharpness = (blur.laplacian_variance / (blur.laplacian_variance + 250.0)).clamp(0.0, 1.0);
-                let exposure_quality = analysis.exposure.as_ref().map_or(1.0, |exposure| (1.0 - exposure.pct_underexposed.max(exposure.pct_overexposed)).clamp(0.0, 1.0));
-                let group = analysis.scene_group_id.clone().unwrap_or_else(|| photo.folder.clone());
-                Some(RankItem { key: photo.item(), group, metrics: RankMetrics { sharpness, exposure_quality, subject_focus: None, closed_eyes: analysis.closed_eyes.as_ref().is_some_and(|eyes| eyes.has_closed_eyes) } })
+                let quality = negs_library::cull::quality(analysis);
+                let group = analysis
+                    .scene_group_id
+                    .clone()
+                    .or_else(|| analysis.duplicate_group_id.clone())
+                    .unwrap_or_else(|| photo.folder.clone());
+                Some(RankItem {
+                    key: photo.item(),
+                    group,
+                    metrics: RankMetrics {
+                        sharpness: quality.sharpness,
+                        exposure_quality: quality.exposure_quality,
+                        subject_focus: quality.subject_focus,
+                        closed_eyes: quality.closed_eyes,
+                    },
+                })
             })
-            .collect();
-        let picks: Vec<Item> = top_percent_per_group(&analyses, percent).into_iter().map(|item| item.key).collect();
-        if picks.is_empty() { return; }
+            .collect()
+    }
+
+    fn cull_apply_picks(&mut self, picks: Vec<Item>) {
+        if picks.is_empty() {
+            return;
+        }
         let (changed, failure) = self.browse.set_flag(&picks, Some(Flag::Pick), APP);
-        if let Some(reason) = failure { self.error = Some(reason); self.mark(dirty::ERROR); }
-        if changed > 0 { self.after_browse_mark(&picks); }
+        if let Some(reason) = failure {
+            self.error = Some(reason);
+            self.mark(dirty::ERROR);
+        }
+        if changed > 0 {
+            self.after_browse_mark(&picks);
+        }
     }
 
     /// The Library's counts for the side rail's foot.

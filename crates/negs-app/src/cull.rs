@@ -11,15 +11,39 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use negs_cull::{blur, exposure, grouping, hash};
-use negs_library::cull::{self, Analysis, Blur, Exposure};
+use negs_library::cull::{self, Analysis, Blur, ClosedEyes, Exposure, Face, FaceEyes, SubjectFocus};
 
 use crate::model::is_raw;
 use crate::thumbnail;
 
 /// The size every frame is measured at, as upstream detects at.
 pub const ANALYSIS_PIXEL_SIZE: u32 = 1024;
+
+/// One face found by the platform detector.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DetectedFace {
+    /// Normalized box, bottom-left origin: `[x, y, width, height]`.
+    pub bounding_box: [f64; 4],
+    /// Left eye openness, 0 closed to 1 open.
+    pub left_eye_open: f64,
+    /// Right eye openness, 0 closed to 1 open.
+    pub right_eye_open: f64,
+    /// Whether the eyes are closed.
+    pub eyes_closed: bool,
+}
+
+/// Platform face detector: RGBA frame, width, height -> faces.
+pub type FaceDetector = fn(&[u8], u32, u32) -> Option<Vec<DetectedFace>>;
+
+static FACE_DETECTOR: OnceLock<FaceDetector> = OnceLock::new();
+
+/// Registers the platform face detector once. Later calls are ignored.
+pub fn set_face_detector(detector: FaceDetector) {
+    let _ = FACE_DETECTOR.set(detector);
+}
 
 /// A buffer a worker keeps between photographs: the frame compacted from
 /// RGBA to RGB. It stays allocated, so a run over a folder decodes each frame
@@ -47,6 +71,17 @@ pub fn analyze_frame_with(path: &Path, scratch: &mut Scratch) -> Result<Analysis
         return Err(format!("{}: empty frame", path.display()));
     }
     let thumbnail::Decoded { mut rgba, width, height, .. } = decoded;
+    let detected = FACE_DETECTOR.get().and_then(|detector| (*detector)(&rgba, width, height));
+    let face_thumbs: Vec<Option<PathBuf>> = detected
+        .as_ref()
+        .map(|faces| {
+            faces
+                .iter()
+                .enumerate()
+                .map(|(index, face)| crop_face_thumbnail(&rgba, width, height, face.bounding_box, path, index))
+                .collect()
+        })
+        .unwrap_or_default();
     if compact_rgb(&mut rgba, width, height).is_none() {
         return Err(format!("{}: frame size", path.display()));
     }
@@ -66,6 +101,44 @@ pub fn analyze_frame_with(path: &Path, scratch: &mut Scratch) -> Result<Analysis
     let measured_blur = blur::compute_blur(&gray, Some(&intent));
     let measured_exposure = exposure::compute_exposure(&gray);
     let phash = hash::to_hex(&hash::dhash(&dynamic));
+    let face_boxes: Vec<[f64; 4]> = detected
+        .as_ref()
+        .map(|faces| faces.iter().map(|face| face.bounding_box).collect())
+        .unwrap_or_default();
+    let subject_focus = if !face_boxes.is_empty() {
+        negs_cull::subject::compute_subject_focus(&gray, &face_boxes, "face").map(subject_focus)
+    } else {
+        let boxes = saliency_boxes(&gray);
+        negs_cull::subject::compute_subject_focus(&gray, &boxes, "saliency").map(subject_focus)
+    };
+    let closed_eyes = detected.as_ref().map(|faces| ClosedEyes {
+        face_count: u32::try_from(faces.len()).unwrap_or(u32::MAX),
+        faces: faces
+            .iter()
+            .map(|face| FaceEyes {
+                left_eye_open: face.left_eye_open,
+                right_eye_open: face.right_eye_open,
+                eyes_closed: face.eyes_closed,
+                bounding_box: Some(face.bounding_box),
+            })
+            .collect(),
+        has_closed_eyes: faces.iter().any(|face| face.eyes_closed),
+    });
+    let faces = detected.as_ref().map(|faces| {
+        faces
+            .iter()
+            .enumerate()
+            .map(|(index, face)| Face {
+                face_index: u32::try_from(index).unwrap_or(u32::MAX),
+                bounding_box: face.bounding_box,
+                person_id: None,
+                face_thumbnail_path: face_thumbs
+                    .get(index)
+                    .and_then(|path| path.as_ref())
+                    .map(|path| path.to_string_lossy().into_owned()),
+            })
+            .collect()
+    });
     // Give the buffer back to the worker for the next frame.
     scratch.rgb = dynamic.into_rgb8().into_raw();
 
@@ -88,6 +161,9 @@ pub fn analyze_frame_with(path: &Path, scratch: &mut Scratch) -> Result<Analysis
             verdict: measured_exposure.verdict,
         }),
         phash: Some(phash),
+        closed_eyes,
+        subject_focus,
+        faces,
         pixel_width: Some(width),
         pixel_height: Some(height),
         capture_timestamp: facts.timestamp,
@@ -197,6 +273,104 @@ pub fn shutter_text(seconds: f64) -> String {
     format!("1/{}", (1.0 / seconds).round() as i64)
 }
 
+/// `negs-cull`'s subject result in the library's record shape.
+fn subject_focus(result: negs_cull::types::SubjectFocusResult) -> SubjectFocus {
+    SubjectFocus {
+        subject_blur_variance: result.subject_blur_variance,
+        background_blur_variance: result.background_blur_variance,
+        focus_ratio: result.focus_ratio,
+        verdict: result.verdict,
+        subject_source: result.subject_source,
+    }
+}
+
+/// Coarse sharpness saliency: the sharpest eighth of an 8×8 grid, boxed.
+fn saliency_boxes(gray: &image::GrayImage) -> Vec<[f64; 4]> {
+    let (w, h) = (gray.width(), gray.height());
+    if w < 8 || h < 8 {
+        return vec![[0.25, 0.25, 0.5, 0.5]];
+    }
+    let (cols, rows) = (8u32, 8u32);
+    let mut cells = vec![0.0f64; (cols * rows) as usize];
+    let pixels = gray.as_raw();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let center = f64::from(pixels[(y * w + x) as usize]);
+            let top = f64::from(pixels[((y - 1) * w + x) as usize]);
+            let bottom = f64::from(pixels[((y + 1) * w + x) as usize]);
+            let left = f64::from(pixels[(y * w + x - 1) as usize]);
+            let right = f64::from(pixels[(y * w + x + 1) as usize]);
+            let lap = top + bottom + left + right - 4.0 * center;
+            let cell = ((y * rows / h) * cols + (x * cols / w)) as usize;
+            cells[cell] += lap * lap;
+        }
+    }
+    let mut sorted = cells.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let threshold = sorted[sorted.len() * 7 / 8];
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (cols, rows, 0u32, 0u32);
+    for (index, value) in cells.iter().enumerate() {
+        if *value >= threshold && *value > 0.0 {
+            let cx = index as u32 % cols;
+            let cy = index as u32 / cols;
+            min_x = min_x.min(cx);
+            min_y = min_y.min(cy);
+            max_x = max_x.max(cx + 1);
+            max_y = max_y.max(cy + 1);
+        }
+    }
+    if min_x >= max_x || min_y >= max_y {
+        return vec![[0.25, 0.25, 0.5, 0.5]];
+    }
+    let x = f64::from(min_x) / f64::from(cols);
+    let y = 1.0 - f64::from(max_y) / f64::from(rows);
+    let bw = f64::from(max_x - min_x) / f64::from(cols);
+    let bh = f64::from(max_y - min_y) / f64::from(rows);
+    vec![[x, y, bw, bh]]
+}
+
+/// Crops one face from RGBA, resizes to 96 px, and writes a PNG under the
+/// cache's `faces` folder. `None` when the box is empty or the write fails.
+fn crop_face_thumbnail(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    bounding_box: [f64; 4],
+    source: &Path,
+    index: usize,
+) -> Option<PathBuf> {
+    let x0 = (bounding_box[0].clamp(0.0, 1.0) * f64::from(width)).floor() as u32;
+    let y_top = ((1.0 - bounding_box[1] - bounding_box[3]).clamp(0.0, 1.0) * f64::from(height)).floor() as u32;
+    let x1 = ((bounding_box[0] + bounding_box[2]).clamp(0.0, 1.0) * f64::from(width)).ceil() as u32;
+    let y1 = ((1.0 - bounding_box[1]).clamp(0.0, 1.0) * f64::from(height)).ceil() as u32;
+    let (x0, y_top) = (x0.min(width), y_top.min(height));
+    let (x1, y1) = (x1.min(width), y1.min(height));
+    if x1 <= x0 || y1 <= y_top {
+        return None;
+    }
+    let mut crop = image::RgbaImage::new(x1 - x0, y1 - y_top);
+    for y in y_top..y1 {
+        for x in x0..x1 {
+            let offset = ((y * width + x) * 4) as usize;
+            let pixel = image::Rgba([rgba[offset], rgba[offset + 1], rgba[offset + 2], rgba[offset + 3]]);
+            crop.put_pixel(x - x0, y - y_top, pixel);
+        }
+    }
+    let side = 96u32;
+    let thumb = image::imageops::resize(&crop, side, side, image::imageops::FilterType::Triangle);
+    let dir = crate::session::cache_dir().join("faces");
+    std::fs::create_dir_all(&dir).ok()?;
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(source.to_string_lossy().as_bytes());
+    hasher.update(index.to_le_bytes());
+    let digest = hasher.finalize();
+    let name: String = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect();
+    let path = dir.join(format!("{name}.png"));
+    thumb.save(&path).ok()?;
+    Some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,7 +400,7 @@ mod tests {
         assert_eq!(phash.len(), 36, "dHash writes 18 bytes as hex");
         assert_eq!(analysis.pixel_width, Some(640));
         assert_eq!(analysis.pixel_height, Some(480));
-        assert!(analysis.subject_focus.is_none(), "no Vision on Linux");
+        assert!(analysis.subject_focus.is_some(), "saliency fallback measures subject focus");
         assert!(!analysis.is_empty());
         std::fs::remove_file(&path).unwrap();
     }

@@ -26,7 +26,7 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn environment() -> Result<&'static ort::environment::Environment, String> {
+pub(crate) fn environment() -> Result<&'static ort::environment::Environment, String> {
     ENVIRONMENT
         .get_or_init(|| {
             ort::init()

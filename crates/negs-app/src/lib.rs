@@ -32,7 +32,7 @@ pub mod json;
 pub mod library_layout;
 /// The Library's Statistics page numbers (`LibraryStats.swift`).
 pub mod library_stats;
-pub mod lightroom;
+pub mod handoff;
 pub mod masks;
 pub mod match_cache;
 pub mod model;

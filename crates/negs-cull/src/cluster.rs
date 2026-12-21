@@ -1,4 +1,4 @@
-//! Average-linkage face clustering, translated from `OpenPhotoCull`
+//! Average-linkage face clustering for Negs culling.
 //! `cluster_faces`. Cosine similarity, Lance-Williams updates.
 //!
 //! Average linkage stops the chaining problem of single linkage: two

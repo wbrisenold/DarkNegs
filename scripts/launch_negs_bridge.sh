@@ -6,7 +6,14 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 profile=${NEGS_PROFILE_DIR:-${TMPDIR:-/tmp}/negs-user-profile}
 mkdir -p "$profile"
 raw=${1:-}
-if [[ -z "$raw" ]]; then
+if [[ -z "$raw" ]] && ! python3 -c 'import json, os, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as session_file:
+        session = json.load(session_file)
+    valid = session.get("schema") == 2 and os.path.isfile(session.get("source", ""))
+except (OSError, TypeError, ValueError):
+    valid = False
+raise SystemExit(0 if valid else 1)' "$profile/session.json" 2>/dev/null; then
   raw=$(find "${HOME}/Pictures/PIC Imports" -maxdepth 2 -type f \
     \( -iname '*.cr3' -o -iname '*.cr2' -o -iname '*.nef' -o -iname '*.arw' -o -iname '*.dng' \) \
     -print -quit 2>/dev/null || true)

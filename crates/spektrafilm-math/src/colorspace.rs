@@ -70,7 +70,10 @@ pub static PROPHOTO: RgbColourspace = COLOURSPACES[5];
 /// (DCI-P3, Adobe RGB) give NaN, colour's `gamma_function` defaulting to
 /// "Indeterminate" (`a ** exponent`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[expect(clippy::exhaustive_enums, reason = "closed transfer-function set matched exhaustively by the engine")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed transfer-function set matched exhaustively by the engine"
+)]
 pub enum Cctf {
     Linear,
     /// `eotf_inverse_sRGB` / `eotf_sRGB`.

@@ -4,7 +4,7 @@
 //! `angle` degrees (clockwise as shown) about its centre, and the rectangle
 //! is then in that turned frame. Export and Save Preview crop with
 //! `spektrafilm-io::crop`, which this module calls for the pixel rounding.
-//! Mirrors `Crop.swift` in the macOS app.
+//! Crop geometry shared by app and engine.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

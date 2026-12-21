@@ -82,7 +82,13 @@ impl Model {
             .browse
             .folder_filter()
             .map(|scope| scope.split('/').next().unwrap_or(scope).to_string())
-            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))
+            .or_else(|| {
+                self.browse
+                    .catalog()
+                    .albums
+                    .first()
+                    .map(|album| album.name.clone())
+            })
             .ok_or("Make an album first.")?;
         let made = self.browse.new_folder(&album, name)?;
         self.library_save_catalog();
@@ -104,7 +110,13 @@ impl Model {
             .folder_filter()
             .and_then(|scope| scope.split('/').next())
             .map(str::to_string)
-            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))
+            .or_else(|| {
+                self.browse
+                    .catalog()
+                    .albums
+                    .first()
+                    .map(|album| album.name.clone())
+            })
             .unwrap_or_else(|| "Library".into());
         if self.browse.catalog().album(&album).is_none() {
             self.browse.new_album(&album)?;
@@ -132,7 +144,9 @@ impl Model {
     /// Puts an opened photograph in the catalog, in its folder, and selects
     /// it; a new folder joins the current album first.
     pub fn library_ensure(&mut self, path: &Path) {
-        let Some(folder) = path.parent().map(Path::to_path_buf) else { return };
+        let Some(folder) = path.parent().map(Path::to_path_buf) else {
+            return;
+        };
         if self.library_scope_of(path).is_none() {
             let _ = self.library_adopt_folder(&folder);
         }
@@ -233,6 +247,7 @@ impl Model {
             LibraryKey::Raise => self.browse.change_rating(items, 1, APP),
             LibraryKey::Lower => self.browse.change_rating(items, -1, APP),
             LibraryKey::Pick => self.browse.set_flag(items, Some(Flag::Pick), APP),
+            LibraryKey::Maybe => self.browse.set_flag(items, Some(Flag::Maybe), APP),
             LibraryKey::Reject => self.browse.set_flag(items, Some(Flag::Reject), APP),
             LibraryKey::Unflag => self.browse.set_flag(items, None, APP),
         };
@@ -308,12 +323,22 @@ impl Model {
 
     /// Undo and Redo of a Library delete: put the files back, or send them to
     /// the bin again.
-    pub(super) fn browse_undo(&mut self, moved: Vec<(PathBuf, PathBuf)>, action: std::borrow::Cow<'static, str>, undoing: bool) {
+    pub(super) fn browse_undo(
+        &mut self,
+        moved: Vec<(PathBuf, PathBuf)>,
+        action: std::borrow::Cow<'static, str>,
+        undoing: bool,
+    ) {
         let mut bin = super::recycle_bin::RecycleBin;
         let restored = if undoing {
             let back = self.browse.restore(&moved, &mut bin);
             if !back.is_empty() {
-                self.undo.redo.push((Step::BrowseTrash { moved: back.clone() }, action));
+                self.undo.redo.push((
+                    Step::BrowseTrash {
+                        moved: back.clone(),
+                    },
+                    action,
+                ));
             }
             back
         } else {
@@ -324,7 +349,12 @@ impl Model {
                 }
             }
             if !again.is_empty() {
-                self.undo.undo.push((Step::BrowseTrash { moved: again.clone() }, action));
+                self.undo.undo.push((
+                    Step::BrowseTrash {
+                        moved: again.clone(),
+                    },
+                    action,
+                ));
             }
             again
         };
@@ -347,7 +377,13 @@ impl Model {
             .browse
             .folder_filter()
             .map(str::to_string)
-            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))?;
+            .or_else(|| {
+                self.browse
+                    .catalog()
+                    .albums
+                    .first()
+                    .map(|album| album.name.clone())
+            })?;
         let scope = if scope.contains('/') {
             scope
         } else {
@@ -361,7 +397,12 @@ impl Model {
             } else {
                 match self.browse.new_folder(&scope, PHOTOS) {
                     Ok(made) => made,
-                    Err(reason) => return Some(ImportReport { failures: vec![reason], ..Default::default() }),
+                    Err(reason) => {
+                        return Some(ImportReport {
+                            failures: vec![reason],
+                            ..Default::default()
+                        });
+                    }
                 }
             }
         };

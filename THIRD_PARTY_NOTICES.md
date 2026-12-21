@@ -56,6 +56,13 @@ its source and pin are recorded in `skills-lock.json`.
 - The download page calls Referent free. It ships as part of Negs with
   attribution; no endorsement is claimed.
 
+## BHS Pro U2 Scope Views
+
+- Source: [Resolve DCTL Toolkit](https://github.com/thehappycreative-dotcom/resolve-dctl-toolkit), version `1.2.0`, `BHS_Pro_U2_Scope_Views.dctl`
+- Copyright: 2026 thehappycreative-dotcom
+- Licence: MIT; full notice in `licenses/bhs-dctl-toolkit-MIT.txt`
+- Adapted: U2 scope-view color transforms and gamut-warning thresholds in `crates/negs-app/src/overlay/u2_scope.rs`
+
 ## Freebuff and the Codebuff SDK
 
 - Source: <https://github.com/CodebuffAI/freebuff>

@@ -71,6 +71,26 @@ pub struct Row {
     pub act: Act,
 }
 
+fn entry_row(entry: library_menu::Entry) -> Row {
+    match entry.kind {
+        library_menu::Kind::Rule => Row::rule(),
+        library_menu::Kind::Do(command) => Row {
+            label: entry.label.to_string(),
+            hint: entry.hint.as_ref().map(|h| h.to_string()),
+            enabled: entry.enabled,
+            checked: entry.checked,
+            act: Act::Command(command),
+        },
+        library_menu::Kind::Sub(entries) => Row {
+            label: entry.label.to_string(),
+            hint: None,
+            enabled: entry.enabled,
+            checked: false,
+            act: Act::Sub(entries.into_iter().map(entry_row).collect()),
+        },
+    }
+}
+
 impl Row {
     fn rule() -> Self {
         Row {
@@ -195,16 +215,7 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
             OwnedMenuItem::Submenu(menu) if menu.name.as_ref() == FILTER => {
                 let rows = library_menu::filter_entries(app)
                     .into_iter()
-                    .map(|e| match e.command().cloned() {
-                        None => Row::rule(),
-                        Some(command) => Row {
-                            label: e.label.to_string(),
-                            hint: e.hint.as_ref().map(|h| h.to_string()),
-                            enabled: e.enabled,
-                            checked: e.checked,
-                            act: Act::Command(command),
-                        },
-                    })
+                    .map(entry_row)
                     .collect();
                 out.push(Row {
                     label: menu.name.to_string(),

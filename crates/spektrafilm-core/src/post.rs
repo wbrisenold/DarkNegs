@@ -41,6 +41,9 @@ pub struct PostParams {
     /// Scales colourfulness at constant luminance; -100 is monochrome.
     #[serde(default)]
     pub saturation: f32,
+    /// BHS Pro D6 exposure and balance correction.
+    #[serde(default)]
+    pub bhs_d6: BhsD6Params,
     /// Mono Shaper style skin hue and luminance shaping controls.
     #[serde(default)]
     pub skin_shaper: SkinShaperParams,
@@ -83,6 +86,286 @@ pub struct PostParams {
     pub film_compression: FilmCompressionParams,
     #[serde(default)]
     pub film_expand: FilmExpandParams,
+}
+
+/// BHS Pro D6 controls. Zero values leave image unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BhsD6Params {
+    #[serde(default = "default_bhs_working_space")]
+    pub working_space: String,
+    #[serde(default)]
+    pub exposure: f32,
+    #[serde(default)]
+    pub temperature: f32,
+    #[serde(default)]
+    pub tint: f32,
+    #[serde(default)]
+    pub red_printer_light: f32,
+    #[serde(default)]
+    pub green_printer_light: f32,
+    #[serde(default)]
+    pub blue_printer_light: f32,
+    #[serde(default)]
+    pub flare: f32,
+    #[serde(default = "default_true")]
+    pub keep_brightness: bool,
+}
+
+impl Default for BhsD6Params {
+    fn default() -> Self {
+        Self {
+            working_space: default_bhs_working_space(),
+            exposure: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            red_printer_light: 0.0,
+            green_printer_light: 0.0,
+            blue_printer_light: 0.0,
+            flare: 0.0,
+            keep_brightness: true,
+        }
+    }
+}
+
+impl BhsD6Params {
+    pub(crate) fn is_identity(&self) -> bool {
+        self.exposure == 0.0
+            && self.temperature == 0.0
+            && self.tint == 0.0
+            && self.red_printer_light == 0.0
+            && self.green_printer_light == 0.0
+            && self.blue_printer_light == 0.0
+            && self.flare == 0.0
+    }
+}
+
+fn default_bhs_working_space() -> String {
+    "rec709".into()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BhsD6Space {
+    Rec709,
+    DaVinci,
+    AcesCct,
+}
+
+impl BhsD6Space {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "davinci_wide_gamut" => Self::DaVinci,
+            "acescct" => Self::AcesCct,
+            _ => Self::Rec709,
+        }
+    }
+
+    fn colourspace(self) -> &'static RgbColourspace {
+        match self {
+            Self::Rec709 => &spektrafilm_math::colorspace::SRGB,
+            Self::DaVinci => {
+                RgbColourspace::find("DaVinci Wide Gamut").expect("DaVinci Wide Gamut exists")
+            }
+            Self::AcesCct => RgbColourspace::find("ACEScg").expect("ACEScg exists"),
+        }
+    }
+}
+
+struct BhsD6 {
+    params: BhsD6Params,
+    space: BhsD6Space,
+    to_working: [[f64; 3]; 3],
+    from_working: [[f64; 3]; 3],
+    output_space: &'static RgbColourspace,
+    encoded: bool,
+}
+
+impl BhsD6 {
+    fn new(params: &BhsD6Params, encoded: bool, output_color_space: &str) -> Self {
+        let space = BhsD6Space::from_key(&params.working_space);
+        let working = space.colourspace();
+        let output_space = RgbColourspace::output(output_color_space);
+        Self {
+            params: params.clone(),
+            space,
+            to_working: colorspace::icc_rgb_to_rgb(output_space, working),
+            from_working: colorspace::icc_rgb_to_rgb(working, output_space),
+            output_space,
+            encoded,
+        }
+    }
+
+    fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        if self.params.is_identity() {
+            return rgb;
+        }
+        let linear = rgb.map(|v| {
+            if self.encoded {
+                Transfer(self.output_space).decode(f64::from(v)) as f32
+            } else {
+                v
+            }
+        });
+        let working_linear =
+            colorspace::mat3_vec_f64(&self.to_working, linear.map(f64::from)).map(|v| v as f32);
+        let working = working_linear.map(|v| bhs_encode_working(v, self.space));
+        let result = bhs_d6_transform(working, &self.params, self.space);
+        let result_linear = result.map(|v| bhs_decode_working(v, self.space));
+        let output_linear =
+            colorspace::mat3_vec_f64(&self.from_working, result_linear.map(f64::from));
+        output_linear.map(|v| {
+            if self.encoded {
+                Transfer(self.output_space).encode(v) as f32
+            } else {
+                v as f32
+            }
+        })
+    }
+}
+
+fn bhs_g24_decode(v: f32) -> f32 {
+    if v < 0.0 {
+        -(-v).powf(2.4)
+    } else {
+        v.powf(2.4)
+    }
+}
+
+fn bhs_g24_encode(v: f32) -> f32 {
+    if v < 0.0 {
+        -(-v).powf(1.0 / 2.4)
+    } else {
+        v.powf(1.0 / 2.4)
+    }
+}
+
+fn bhs_di_encode(v: f32) -> f32 {
+    if v > 0.002_624_09 {
+        ((v + 0.0075).log2() + 7.0) * 0.073_292_48
+    } else {
+        v * 10.444_268_55
+    }
+}
+
+fn bhs_di_decode(v: f32) -> f32 {
+    if v > 0.027_406_68 {
+        (v / 0.073_292_48 - 7.0).exp2() - 0.0075
+    } else {
+        v / 10.444_268_55
+    }
+}
+
+fn bhs_cct_encode(v: f32) -> f32 {
+    if v > 0.007_812_5 {
+        (v.log2() + 9.72) / 17.52
+    } else {
+        10.540_238 * v + 0.072_905_53
+    }
+}
+
+fn bhs_cct_decode(v: f32) -> f32 {
+    if v > 0.155_251_15 {
+        (v * 17.52 - 9.72).exp2()
+    } else {
+        (v - 0.072_905_53) / 10.540_238
+    }
+}
+
+fn bhs_roll(v: f32) -> f32 {
+    if v <= 0.0 {
+        v * 0.75
+    } else if v >= 28.0 {
+        1.0 + (v - 28.0) / 588.0
+    } else {
+        1.05 * v / (v + 1.4)
+    }
+}
+
+fn bhs_unroll(v: f32) -> f32 {
+    if v <= 0.0 {
+        v * 1.333_333_4
+    } else if v >= 1.0 {
+        28.0 + (v - 1.0) * 588.0
+    } else {
+        1.4 * v / (1.05 - v)
+    }
+}
+
+fn bhs_encode_working(v: f32, space: BhsD6Space) -> f32 {
+    match space {
+        BhsD6Space::Rec709 => bhs_g24_encode(v),
+        BhsD6Space::DaVinci => bhs_di_encode(v),
+        BhsD6Space::AcesCct => bhs_cct_encode(v),
+    }
+}
+
+fn bhs_decode_working(v: f32, space: BhsD6Space) -> f32 {
+    match space {
+        BhsD6Space::Rec709 => bhs_g24_decode(v),
+        BhsD6Space::DaVinci => bhs_di_decode(v),
+        BhsD6Space::AcesCct => bhs_cct_decode(v),
+    }
+}
+
+fn bhs_d6_transform(rgb: [f32; 3], params: &BhsD6Params, space: BhsD6Space) -> [f32; 3] {
+    let original = match space {
+        BhsD6Space::Rec709 => rgb.map(|v| bhs_di_encode(bhs_unroll(bhs_decode_working(v, space)))),
+        BhsD6Space::DaVinci => {
+            let [r, g, b] = rgb.map(bhs_di_decode);
+            [
+                1.898_614_9 * r - 0.792_176_2 * g - 0.106_438_72 * b,
+                -0.168_948_79 * r + 1.488_975_8 * g - 0.320_026_97 * b,
+                -0.121_539_16 * r - 0.315_675_85 * g + 1.437_215 * b,
+            ]
+            .map(bhs_di_encode)
+        }
+        BhsD6Space::AcesCct => {
+            let [r, g, b] = rgb.map(bhs_cct_decode);
+            [
+                1.705_051 * r - 0.621_792_14 * g - 0.083_258_87 * b,
+                -0.130_256_43 * r + 1.140_804_8 * g - 0.010_548_32 * b,
+                -0.024_003_36 * r - 0.128_968_98 * g + 1.152_972_3 * b,
+            ]
+            .map(bhs_di_encode)
+        }
+    };
+    let src = original.map(|v| bhs_di_decode(v.max(0.0)));
+    let temperature = params.temperature.clamp(-1.0, 1.0);
+    let tint = params.tint.clamp(-1.0, 1.0);
+    let mut gain = [
+        (temperature * 0.45 + tint * 0.12 + params.red_printer_light.clamp(-12.0, 12.0) / 12.0)
+            .exp2(),
+        (-tint * 0.25 + params.green_printer_light.clamp(-12.0, 12.0) / 12.0).exp2(),
+        (-temperature * 0.55 + tint * 0.12 + params.blue_printer_light.clamp(-12.0, 12.0) / 12.0)
+            .exp2(),
+    ];
+    if params.keep_brightness {
+        let normalization = 1.0 / (0.2126 * gain[0] + 0.7152 * gain[1] + 0.0722 * gain[2]);
+        gain = gain.map(|v| v * normalization);
+    }
+    let exposure = params.exposure.clamp(-5.0, 5.0).exp2();
+    let flare = params.flare.clamp(-1.0, 1.0) * 0.006;
+    let adjusted: [f32; 3] =
+        std::array::from_fn(|i| bhs_di_encode((src[i] * gain[i] * exposure + flare).max(0.0)));
+    let linear = std::array::from_fn(|i| bhs_di_decode(adjusted[i] + original[i].min(0.0)));
+    match space {
+        BhsD6Space::Rec709 => linear.map(|v| bhs_g24_encode(bhs_roll(v))),
+        BhsD6Space::DaVinci => [
+            0.562_767_46 * linear[0] + 0.323_516_6 * linear[1] + 0.113_715_96 * linear[2],
+            0.077_754_64 * linear[0] + 0.749_577_34 * linear[1] + 0.172_668_02 * linear[2],
+            0.064_669_2 * linear[0] + 0.191_998_69 * linear[1] + 0.743_332_1 * linear[2],
+        ]
+        .map(bhs_di_encode),
+        BhsD6Space::AcesCct => [
+            0.613_097_4 * linear[0] + 0.339_523_14 * linear[1] + 0.047_379_45 * linear[2],
+            0.070_193_72 * linear[0] + 0.916_353_9 * linear[1] + 0.013_452_4 * linear[2],
+            0.020_615_59 * linear[0] + 0.109_569_77 * linear[1] + 0.869_814_63 * linear[2],
+        ]
+        .map(bhs_cct_encode),
+    }
 }
 
 fn default_background_mask_selection() -> String {
@@ -403,7 +686,9 @@ fn decode_mask_png(encoded: &str) -> Option<image::GrayImage> {
 }
 
 fn decode_patch_png(encoded: &str) -> Option<image::RgbImage> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
     let patch = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .ok()?
         .to_rgb8();
@@ -450,6 +735,7 @@ impl PostParams {
             && self.whites == 0.0
             && self.blacks == 0.0
             && self.saturation == 0.0
+            && self.bhs_d6.is_identity()
             && self.skin_shaper.is_identity()
             && self.color_density.is_identity()
             && self.elastic_color.is_identity()
@@ -694,6 +980,7 @@ fn lookup(table: &[f32], x: f32) -> f32 {
 /// Post adjustments prepared for per-pixel use. Every curve is tabulated, so
 /// applying them costs a few lookups per pixel.
 pub struct PostProcess {
+    bhs_d6: BhsD6,
     saturation: f32,
     /// The output space's luminance weights.
     luma: [f32; 3],
@@ -805,7 +1092,10 @@ pub fn shape_mask(mask: &image::GrayImage, feather: f32, expand: f32) -> image::
     if expand_radius == 0 && feather_radius == 0 {
         return mask.clone();
     }
-    let mut values: Vec<f32> = mask.pixels().map(|pixel| f32::from(pixel.0[0]) / 255.0).collect();
+    let mut values: Vec<f32> = mask
+        .pixels()
+        .map(|pixel| f32::from(pixel.0[0]) / 255.0)
+        .collect();
     if expand_radius > 0 {
         values = box_pass(&values, width, height, expand_radius.min(50), expand > 0.0);
     }
@@ -815,7 +1105,11 @@ pub fn shape_mask(mask: &image::GrayImage, feather: f32, expand: f32) -> image::
     let mut out = image::GrayImage::new(mask.width(), mask.height());
     for (index, value) in values.iter().enumerate() {
         let level = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-        out.put_pixel((index % width) as u32, (index / width) as u32, image::Luma([level]));
+        out.put_pixel(
+            (index % width) as u32,
+            (index / width) as u32,
+            image::Luma([level]),
+        );
     }
     out
 }
@@ -854,14 +1148,26 @@ fn range_coverage(
         return luma_gate;
     }
     let chroma = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
-    let chroma_gate = if hue_min_chroma <= 0.0 { 1.0 } else { smoothstep(0.0, hue_min_chroma, chroma) };
+    let chroma_gate = if hue_min_chroma <= 0.0 {
+        1.0
+    } else {
+        smoothstep(0.0, hue_min_chroma, chroma)
+    };
     if chroma <= 1e-6 {
         return 0.0;
     }
     let hue = rgb_to_hsl(rgb)[0];
-    let width = if hue_high >= hue_low { hue_high - hue_low } else { 360.0 - hue_low + hue_high };
+    let width = if hue_high >= hue_low {
+        hue_high - hue_low
+    } else {
+        360.0 - hue_low + hue_high
+    };
     let offset = (hue - hue_low).rem_euclid(360.0);
-    let distance = if offset <= width { 0.0 } else { (offset - width).min(360.0 - offset) };
+    let distance = if offset <= width {
+        0.0
+    } else {
+        (offset - width).min(360.0 - offset)
+    };
     let hue_gate = 1.0 - smoothstep(0.0, hue_softness.max(0.01), distance);
     luma_gate * hue_gate * chroma_gate
 }
@@ -1019,6 +1325,7 @@ impl PostProcess {
         let encode = samples(&|s| space.encode(s * s));
         let mid_encoded = lookup(&encode, 0.18_f32.sqrt());
         Self {
+            bhs_d6: BhsD6::new(&params.bhs_d6, encoded, color_space),
             saturation: params.saturation / 100.0,
             luma: luminance_weights(color_space),
             encoded,
@@ -1047,6 +1354,7 @@ impl PostProcess {
     }
 
     fn apply_rgb_without_position(&self, rgb: [f32; 3], subject: f32) -> [f32; 3] {
+        let rgb = self.bhs_d6.apply(rgb);
         let mut c = if self.encoded {
             rgb.map(|v| lookup(&self.decode, v))
         } else {
@@ -1403,6 +1711,56 @@ mod tests {
     }
 
     #[test]
+    fn bhs_d6_partial_sidecar_uses_identity_defaults() {
+        let post: PostParams = serde_json::from_str(r#"{"bhs_d6":{"exposure":1.0}}"#).unwrap();
+        assert_eq!(post.bhs_d6.working_space, "rec709");
+        assert_eq!(post.bhs_d6.exposure, 1.0);
+        assert!(post.bhs_d6.keep_brightness);
+        assert!(!post.is_identity());
+    }
+
+    #[test]
+    fn bhs_d6_one_stop_matches_rec709_dctl_reference() {
+        let post = params(|p| p.bhs_d6.exposure = 1.0);
+        let output = PostProcess::new(&post, true, "sRGB").apply_rgb([0.5; 3]);
+        assert!(
+            output
+                .iter()
+                .all(|value| (value - 0.826_644_1).abs() < 2e-5),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn bhs_d6_matches_all_three_working_space_dctl_references() {
+        let params = BhsD6Params {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        for (space, expected) in [
+            (BhsD6Space::Rec709, 0.649_977_1),
+            (BhsD6Space::DaVinci, 0.572_842_9),
+            (BhsD6Space::AcesCct, 0.557_077_6),
+        ] {
+            let output = bhs_d6_transform([0.5; 3], &params, space);
+            assert!(
+                output.iter().all(|value| (value - expected).abs() < 2e-5),
+                "{space:?}: {output:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn changing_bhs_d6_working_space_alone_keeps_neutral_image_unchanged() {
+        for working_space in ["rec709", "davinci_wide_gamut", "acescct"] {
+            let post = params(|p| p.bhs_d6.working_space = working_space.into());
+            assert!(post.is_identity());
+            let output = PostProcess::new(&post, true, "Display P3").apply_rgb([0.2, 0.5, 0.8]);
+            assert_eq!(output, [0.2, 0.5, 0.8]);
+        }
+    }
+
+    #[test]
     fn an_unreadable_mask_layer_is_named_not_dropped() {
         let edit = params(|p| {
             p.background_masks = vec![BackgroundMaskLayer {
@@ -1412,7 +1770,10 @@ mod tests {
                 ..Default::default()
             }];
         });
-        assert_eq!(edit.unreadable_mask_reason().as_deref(), Some("Mask layer spot could not be read."));
+        assert_eq!(
+            edit.unreadable_mask_reason().as_deref(),
+            Some("Mask layer spot could not be read.")
+        );
         assert!(!edit.is_identity());
     }
 
@@ -1493,11 +1854,7 @@ mod tests {
         let mut image = ImageBuf::from_data(
             2,
             1,
-            [skin, skin]
-                .into_iter()
-                .flatten()
-                .map(from_f32)
-                .collect(),
+            [skin, skin].into_iter().flatten().map(from_f32).collect(),
         );
         PostProcess::new(&edit, false, "sRGB").apply(&mut image);
         let values: Vec<f32> = image.data.iter().copied().map(to_f32).collect();

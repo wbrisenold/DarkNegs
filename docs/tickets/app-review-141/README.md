@@ -1,5 +1,7 @@
 # Application review tickets
 
+Ticket governance: [`../GOVERNANCE.md`](../GOVERNANCE.md). Correctness wins over compatibility; legacy code and state may be removed or reset.
+
 Draft for [GitHub #141](https://github.com/wbrisenold/DarkNegs/issues/141) · [Local specification](../../specs/app-review-2026-12-15.md)
 
 These 33 proposals cover all 35 review items. Numbers refer to the specification. Ticket 20 includes the comment and mark representation checks in 32 and 33. The publication decision is pending.

@@ -10,7 +10,7 @@
 //!   else reads the embedded preview (RAW) or the file
 //!   (`negs_app::thumbnail::read`).
 //! - **Colour**: every thumbnail arrives as sRGB; the worker converts it to
-//!   the window's display (macOS Display P3 / the monitor's ICC profile,
+//!   the window's display profile / the monitor's ICC profile,
 //!   `color_display::active_display_profile`) and wraps the BGRA8 pixels in
 //!   a GPUI `RenderImage`. The UI thread never decodes, resamples or
 //!   colour-manages: it only takes ready images (GPUI uploads them to its
@@ -126,13 +126,13 @@ fn drops() -> &'static Mutex<Vec<Arc<RenderImage>>> {
 /// Queues an image whose last owner went for `window.drop_image` (the mark
 /// sprites share the queue).
 pub fn release(image: Arc<RenderImage>) {
-    drops().lock().expect("lock poisoned").push(image);
+    drops().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(image);
 }
 
 /// Releases every dropped thumbnail from GPUI's sprite atlas. Called at the
 /// start of each paint of the strip or the grid.
 pub fn flush_drops(window: &mut Window) -> usize {
-    let images = std::mem::take(&mut *drops().lock().expect("lock poisoned"));
+    let images = std::mem::take(&mut *drops().lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     let count = images.len();
     for image in images {
         let _ = window.drop_image(image);
@@ -143,7 +143,7 @@ pub fn flush_drops(window: &mut Window) -> usize {
 /// How many dropped images are waiting.
 #[cfg(test)]
 pub fn pending_drops() -> usize {
-    drops().lock().expect("lock poisoned").len()
+    drops().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
 }
 
 // MARK: The display
@@ -165,12 +165,12 @@ fn display_lock() -> &'static RwLock<Display> {
 
 /// The display the workers convert to, and its epoch.
 fn display() -> (u64, Option<Arc<icc::Transform>>) {
-    let d = display_lock().read().expect("lock poisoned");
+    let d = display_lock().read().unwrap_or_else(|poisoned| poisoned.into_inner());
     (d.epoch, d.transform.clone())
 }
 
 fn display_epoch() -> u64 {
-    display_lock().read().expect("lock poisoned").epoch
+    display_lock().read().unwrap_or_else(|poisoned| poisoned.into_inner()).epoch
 }
 
 /// sRGB → display conversion tables: 8-bit decode, and linear → sRGB

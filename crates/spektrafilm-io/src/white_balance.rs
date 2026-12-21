@@ -76,7 +76,6 @@ impl CanonR5WhiteBalancePreset {
             Self::Flash => "Flash",
         }
     }
-
 }
 
 /// Chromatic adaptation used by the temperature correction in RAW white balance.
@@ -436,13 +435,25 @@ pub struct ItcwbEstimate {
 const ITCWB_REFERENCES: &[u8] = include_bytes!("itcwb_reference_xy.bin");
 
 fn reference_xy() -> Vec<[f64; 2]> {
-    let count = u32::from_le_bytes(ITCWB_REFERENCES[0..4].try_into().expect("ITCWB reference header is 4 bytes")) as usize;
+    let count = u32::from_le_bytes(
+        ITCWB_REFERENCES[0..4]
+            .try_into()
+            .expect("ITCWB reference header is 4 bytes"),
+    ) as usize;
     (0..count)
         .map(|i| {
             let offset = 4 + i * 8;
             [
-                f64::from(f32::from_le_bytes(ITCWB_REFERENCES[offset..offset + 4].try_into().expect("ITCWB x sample is 4 bytes"))),
-                f64::from(f32::from_le_bytes(ITCWB_REFERENCES[offset + 4..offset + 8].try_into().expect("ITCWB y sample is 4 bytes"))),
+                f64::from(f32::from_le_bytes(
+                    ITCWB_REFERENCES[offset..offset + 4]
+                        .try_into()
+                        .expect("ITCWB x sample is 4 bytes"),
+                )),
+                f64::from(f32::from_le_bytes(
+                    ITCWB_REFERENCES[offset + 4..offset + 8]
+                        .try_into()
+                        .expect("ITCWB y sample is 4 bytes"),
+                )),
             ]
         })
         .collect()
@@ -469,7 +480,11 @@ pub fn estimate_itcwb_with_method(
     let stride = ((image.pixel_count() / 256).max(1)) * 3;
     let mut samples = Vec::with_capacity(256);
     for pixel in image.data.as_chunks::<3>().0.iter().step_by(stride / 3) {
-        let rgb = [f64::from(pixel[0]), f64::from(pixel[1]), f64::from(pixel[2])];
+        let rgb = [
+            f64::from(pixel[0]),
+            f64::from(pixel[1]),
+            f64::from(pixel[2]),
+        ];
         let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         if !y.is_finite() || !(0.015..0.95).contains(&y) {
             continue;
@@ -575,9 +590,14 @@ pub fn estimate_neutral_white_balance(
     y: f64,
     method: RawWhiteBalanceMethod,
 ) -> Result<(f64, f64)> {
-    ensure!(image.width > 0 && image.height > 0, "RAW WB sample needs a non-empty image");
-    ensure!(x.is_finite() && y.is_finite() && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y),
-        "Click inside the photograph to sample white balance");
+    ensure!(
+        image.width > 0 && image.height > 0,
+        "RAW WB sample needs a non-empty image"
+    );
+    ensure!(
+        x.is_finite() && y.is_finite() && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y),
+        "Click inside the photograph to sample white balance"
+    );
 
     let center_x = (x * f64::from(image.width)).floor() as i64;
     let center_y = (y * f64::from(image.height)).floor() as i64;
@@ -598,7 +618,10 @@ pub fn estimate_neutral_white_balance(
         }
     }
     let count = channels[0].len();
-    ensure!(count >= 9, "Choose a larger, well-lit neutral area without clipped highlights");
+    ensure!(
+        count >= 9,
+        "Choose a larger, well-lit neutral area without clipped highlights"
+    );
     let mut sample = [0.0; 3];
     for channel in 0..3 {
         let values = &mut channels[channel];
@@ -607,7 +630,10 @@ pub fn estimate_neutral_white_balance(
         sample[channel] = values[trim..values.len() - trim].iter().sum::<f64>()
             / (values.len() - 2 * trim) as f64;
     }
-    ensure!(sample.iter().all(|v| v.is_finite() && *v > 0.0), "The selected area cannot produce a reliable white balance");
+    ensure!(
+        sample.iter().all(|v| v.is_finite() && *v > 0.0),
+        "The selected area cannot produce a reliable white balance"
+    );
 
     // Search in mireds for uniform perceptual temperature coverage. Tint is
     // constrained to the supported ITCWB range; refinement uses the same CAT
@@ -617,8 +643,7 @@ pub fn estimate_neutral_white_balance(
         if !corrected.iter().all(|v| v.is_finite() && *v > 0.0) {
             return f64::INFINITY;
         }
-        (corrected[0] / corrected[1]).ln().powi(2)
-            + (corrected[2] / corrected[1]).ln().powi(2)
+        (corrected[0] / corrected[1]).ln().powi(2) + (corrected[2] / corrected[1]).ln().powi(2)
     };
     let mut best = (f64::INFINITY, 154.0, 1.0);
     for mired in (40..=600).step_by(8) {
@@ -644,9 +669,18 @@ pub fn estimate_neutral_white_balance(
             }
         }
     }
-    ensure!(best.0.is_finite(), "The selected area cannot produce a reliable white balance");
-    ensure!(best.0 <= 0.02, "The clicked area is too strongly colored to estimate white balance");
-    Ok(((1_000_000.0 / best.1).clamp(1667.0, 25000.0), best.2.clamp(0.7, 1.3)))
+    ensure!(
+        best.0.is_finite(),
+        "The selected area cannot produce a reliable white balance"
+    );
+    ensure!(
+        best.0 <= 0.02,
+        "The clicked area is too strongly colored to estimate white balance"
+    );
+    Ok((
+        (1_000_000.0 / best.1).clamp(1667.0, 25000.0),
+        best.2.clamp(0.7, 1.3),
+    ))
 }
 
 fn max3(v: [f64; 3]) -> f64 {

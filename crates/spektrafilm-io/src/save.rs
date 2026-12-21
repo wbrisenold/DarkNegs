@@ -4,17 +4,16 @@
 //! - PNG: RGB, 8-bit by default or 16-bit.
 //! - JPEG: 8-bit RGB, quality 95 by default.
 //!
-//! Values are clamped to [0, 1] and quantised with round-half-to-even,
-//! which matches numpy's `np.round` (the Python reference). If
+//! 8-bit output uses direct round-to-nearest quantisation. 16-bit values use
+//! round-half-to-even, which matches numpy's `np.round` (Python reference). If
 //! [`ImageMetadata`] is given, it is embedded as EXIF: in an `APP1`
 //! segment (JPEG), an `eXIf` chunk (PNG), or IFD0 plus an Exif sub-IFD
 //! (TIFF). Every file carries the ICC profile of its colour space
 //! ([`crate::icc`]).
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use flate2::Compression;
@@ -127,17 +126,36 @@ pub fn save_rgb8_with_options(
         "RGB8 buffer size mismatch for {width}x{height}"
     );
     let (format, depth, space) = options.plan(path)?;
-    ensure!(depth == 8, "save_rgb8_with_options requires 8-bit output, got {depth}-bit");
+    ensure!(
+        depth == 8,
+        "save_rgb8_with_options requires 8-bit output, got {depth}-bit"
+    );
     let icc = crate::icc::profile(space, options.linear);
     let metadata = carried(metadata, options);
     let metadata = metadata.as_ref();
     match format {
         Format::Tiff => write_atomically(path, |file| {
             let tiff = TiffWriter::new(file).map_err(tiff_err)?;
-            write_tiff_image(tiff, rgb, width, height, metadata, icc, options.tiff_deflate)
-                .with_context(|| format!("saving TIFF: {}", path.display()))
+            write_tiff_image(
+                tiff,
+                rgb,
+                width,
+                height,
+                metadata,
+                icc,
+                options.tiff_deflate,
+            )
+            .with_context(|| format!("saving TIFF: {}", path.display()))
         }),
-        Format::Png => write_png_bytes(rgb, width, height, image::ExtendedColorType::Rgb8, path, metadata, icc),
+        Format::Png => write_png_bytes(
+            rgb,
+            width,
+            height,
+            image::ExtendedColorType::Rgb8,
+            path,
+            metadata,
+            icc,
+        ),
         Format::Jpeg(quality) => write_jpeg_bytes(rgb, width, height, path, metadata, quality, icc),
     }
 }
@@ -157,19 +175,38 @@ pub fn save_rgb16_with_options(
         "RGB16 buffer size mismatch for {width}x{height}"
     );
     let (format, depth, space) = options.plan(path)?;
-    ensure!(depth == 16, "save_rgb16_with_options requires 16-bit output, got {depth}-bit");
+    ensure!(
+        depth == 16,
+        "save_rgb16_with_options requires 16-bit output, got {depth}-bit"
+    );
     let icc = crate::icc::profile(space, options.linear);
     let metadata = carried(metadata, options);
     let metadata = metadata.as_ref();
     match format {
         Format::Tiff => write_atomically(path, |file| {
             let tiff = TiffWriter::new(file).map_err(tiff_err)?;
-            write_tiff_image(tiff, rgb, width, height, metadata, icc, options.tiff_deflate)
-                .with_context(|| format!("saving TIFF: {}", path.display()))
+            write_tiff_image(
+                tiff,
+                rgb,
+                width,
+                height,
+                metadata,
+                icc,
+                options.tiff_deflate,
+            )
+            .with_context(|| format!("saving TIFF: {}", path.display()))
         }),
         Format::Png => {
             let bytes: Vec<u8> = rgb.iter().flat_map(|v| v.to_ne_bytes()).collect();
-            write_png_bytes(&bytes, width, height, image::ExtendedColorType::Rgb16, path, metadata, icc)
+            write_png_bytes(
+                &bytes,
+                width,
+                height,
+                image::ExtendedColorType::Rgb16,
+                path,
+                metadata,
+                icc,
+            )
         }
         Format::Jpeg(_) => bail!("JPEG is 8-bit only; save 16 bits as PNG or TIFF"),
     }
@@ -198,7 +235,8 @@ pub fn encode_jpeg_rgb8(
     let metadata = carried(metadata, options);
     let metadata = metadata.as_ref();
     let mut out = Vec::with_capacity(((width as usize * height as usize) / 6).max(64 * 1024));
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, options.jpeg_quality);
+    let mut enc =
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, options.jpeg_quality);
     enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)
         .map_err(|e| anyhow!("JPEG EXIF: {e}"))?;
     enc.set_icc_profile(icc)
@@ -252,10 +290,43 @@ enum Format {
     Jpeg(u8),
 }
 
+/// Triangular dither in (-1, 1) quantisation steps, a fixed function of the
+/// pixel and channel so the same render gives the same bytes.
+pub fn tpdf_dither(x: usize, y: usize, c: usize) -> f64 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
+        ^ (y as u32).wrapping_mul(0x85EB_CA77)
+        ^ (c as u32).wrapping_mul(0xC2B2_AE3D);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7FEB_352D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846C_A68B);
+    h ^= h >> 16;
+    f64::from(h & 0xFFFF) / 65536.0 - f64::from(h >> 16) / 65536.0
+}
+
+/// Quantise one channel in [0, 1] to 8 bits at global pixel `(x, y)` with the
+/// shared triangular dither. Black, white and NaN stay exact so borders,
+/// clipped highlights and bad pixels do not shimmer.
+pub fn quantize_u8_dithered(v: f64, x: usize, y: usize, c: usize) -> u8 {
+    if v.is_nan() || v <= 0.0 {
+        return 0;
+    }
+    if v >= 1.0 {
+        return 255;
+    }
+    (v * 255.0 + tpdf_dither(x, y, c)).round().clamp(0.0, 255.0) as u8
+}
+
+/// Clamp and directly round one normalized channel to 8 bits.
+pub fn quantize_channel_u8(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 fn quantize_u8(img: &ImageBuf) -> Vec<u8> {
+    use spektrafilm_math::precision::to_f32;
     img.data
         .par_iter()
-        .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
+        .map(|&value| quantize_channel_u8(to_f32(value)))
         .collect()
 }
 
@@ -275,7 +346,6 @@ fn write_atomically<F>(path: &Path, write: F) -> Result<()>
 where
     F: FnOnce(&mut BufWriter<File>) -> Result<()>,
 {
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
     let dir = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -285,16 +355,21 @@ where
         .ok_or_else(|| anyhow!("{} is not a file path", path.display()))?;
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(name);
-    temp_name.push(format!(
-        ".{}-{}.part",
-        std::process::id(),
-        SERIAL.fetch_add(1, Ordering::Relaxed)
-    ));
-    let temp = dir.join(temp_name);
+    let (temp, file) = (0..16)
+        .find_map(|_| {
+            let mut candidate_name = temp_name.clone();
+            candidate_name.push(format!(".{}.{}.part", std::process::id(), rand::random::<u64>()));
+            let candidate = dir.join(candidate_name);
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+                .ok()
+                .map(|file| (candidate, file))
+        })
+        .ok_or_else(|| anyhow!("creating temporary export beside {}", path.display()))?;
     let written = (|| -> Result<()> {
-        let mut file = BufWriter::new(
-            File::create(&temp).with_context(|| format!("creating {}", temp.display()))?,
-        );
+        let mut file = BufWriter::new(file);
         write(&mut file)?;
         file.flush()
             .with_context(|| format!("writing {}", path.display()))?;
@@ -407,8 +482,12 @@ fn save_tiff(
     write_atomically(path, |file| {
         let tiff = TiffWriter::new(file).map_err(tiff_err)?;
         let written = match (&data16, &data8) {
-            (Some(data), _) => write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate),
-            (_, Some(data)) => write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate),
+            (Some(data), _) => {
+                write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate)
+            }
+            (_, Some(data)) => {
+                write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate)
+            }
             _ => unreachable!("one of the two depths is always quantized"),
         };
         written.with_context(|| format!("saving TIFF: {}", path.display()))
@@ -480,7 +559,10 @@ fn write_tiff_image<W: Write + Seek, S: Sample>(
     root.add_tag(TiffCommonTag::ImageWidth, width);
     root.add_tag(TiffCommonTag::ImageLength, height);
     root.add_tag(TiffCommonTag::BitsPerSample, [8 * S::BYTES as u16; 3]);
-    root.add_tag(TiffCommonTag::Compression, if deflate { 8u16 } else { 1u16 });
+    root.add_tag(
+        TiffCommonTag::Compression,
+        if deflate { 8u16 } else { 1u16 },
+    );
     root.add_tag(TiffCommonTag::PhotometricInt, 2u16);
     root.add_tag(TiffCommonTag::StripOffsets, &offsets);
     root.add_tag(TiffCommonTag::SamplesPerPixel, 3u16);
@@ -694,7 +776,9 @@ mod tests {
         let back = image::DynamicImage::from_decoder(decoder).unwrap();
         assert_eq!((back.width(), back.height()), (w, h));
         for quality in [0u8, 101] {
-            let error = encode_jpeg_rgb8(&rgb, w, h, None, &options(quality)).unwrap_err().to_string();
+            let error = encode_jpeg_rgb8(&rgb, w, h, None, &options(quality))
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("between 1 and 100"), "{error}");
         }
         assert!(encode_jpeg_rgb8(&rgb, w + 1, h, None, &options(80)).is_err());
@@ -957,8 +1041,7 @@ mod tests {
     }
 
     #[test]
-    fn quantize_rounds_half_to_even_and_clamps() {
-        // 0.5/255 * 255 = 0.5 → 0; 1.5/255 * 255 = 1.5 → 2 (numpy semantics).
+    fn quantize_8bit_matches_preview_direct_rounding() {
         let img = ImageBuf::from_data(
             1,
             2,
@@ -967,7 +1050,8 @@ mod tests {
                 .map(|&v: &f64| v as Scalar)
                 .collect(),
         );
-        assert_eq!(quantize_u8(&img), vec![0, 2, 0, 255, 255, 0]);
+        assert_eq!(quantize_u8(&img), [1, 2, 0, 255, 255, 0]);
+        assert_eq!(quantize_channel_u8(0.5), 128);
     }
 
     #[test]

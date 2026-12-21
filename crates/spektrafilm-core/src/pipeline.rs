@@ -337,8 +337,10 @@ impl Pipeline {
         let mut pipeline = self.clone();
         pipeline.params.io.render_look = Some(crate::params::RenderLook::Off);
         pipeline.params.io.output_cctf_encoding = false;
-        pipeline.params.io.output_gamut_compress.algorithm = "off".into();
-        pipeline.output_gamut = crate::gamut_compression::OutputGamutCompress::identity();
+        if pipeline.params.io.output_gamut_compress.algorithm != "bhs_u4" {
+            pipeline.params.io.output_gamut_compress.algorithm = "off".into();
+            pipeline.output_gamut = crate::gamut_compression::OutputGamutCompress::identity();
+        }
         pipeline
     }
 
@@ -353,7 +355,11 @@ impl Pipeline {
             crate::params::RenderLook::ReferentAgx => {
                 if let Err(reason) = crate::referent::apply(&mut scan, &io.output_color_space) {
                     tracing::warn!(%reason, "Referent LUT unavailable; using Blender AgX Base");
-                    crate::agx_blender::apply(&mut scan, &io.output_color_space, crate::params::AgxLook::None);
+                    crate::agx_blender::apply(
+                        &mut scan,
+                        &io.output_color_space,
+                        crate::params::AgxLook::None,
+                    );
                 }
                 stages::scanning::encode_output(&mut scan, &io.output_color_space);
             }
@@ -519,7 +525,13 @@ impl Pipeline {
     /// photograph. Physical pixel scale (`pixel_size_um`, grain, halation,
     /// couplers, diffusion, chroma denoise) and per-pixel noise coordinates
     /// follow the full photograph rather than the tile's dimensions.
-    pub fn with_tile(mut self, full_width: u32, full_height: u32, origin_x: u32, origin_y: u32) -> Self {
+    pub fn with_tile(
+        mut self,
+        full_width: u32,
+        full_height: u32,
+        origin_x: u32,
+        origin_y: u32,
+    ) -> Self {
         self.tile = Some((full_width, full_height, origin_x, origin_y));
         self
     }
@@ -1006,29 +1018,37 @@ impl Pipeline {
         }
     }
 
-    /// Panics if the params ask for an invalid working size; see
-    /// [`Self::try_process_with_backend`].
+    /// Process image while preserving legacy infallible API.
+    /// Invalid input is returned unchanged; use [`Self::try_process_with_backend`]
+    /// for failure details.
     pub fn process(&self, image: ImageBuf, backend: &dyn ComputeBackend) -> ImageBuf {
         self.process_with_backend(image, backend).0
     }
 
     /// Return the backend that actually rendered the image, including a
     /// capacity-triggered CPU fallback, for CLI and native-helper reporting.
-    /// Panics if the params ask for an invalid working size; callers that
-    /// take sizes from users prepare the image with
-    /// [`crate::image_size::prepare`] first, or use the fallible version.
+    /// Invalid input is returned unchanged; use
+    /// [`Self::try_process_with_backend`] for failure details.
     pub fn process_with_backend<'a>(
         &self,
         image: ImageBuf,
         backend: &'a dyn ComputeBackend,
     ) -> (ImageBuf, &'a str) {
-        self.try_process_with_backend(image, backend)
-            .unwrap_or_else(|e| panic!("{e}"))
+        let original = image.clone();
+        match self.process_with_backend_result(image, backend) {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::error!(%error, "pipeline processing failed");
+                (original, backend.name())
+            }
+        }
     }
 
-    /// [`Self::process_with_backend`], failing before any work if the params
-    /// name an unreadable mask or ask for an invalid working size.
-    pub fn try_process_with_backend<'a>(
+    /// Fallible counterpart to [`Self::process_with_backend`].
+    ///
+    /// Returns before rendering if params name unreadable mask or invalid
+    /// working size. Use this at boundaries that accept user-controlled input.
+    pub fn process_with_backend_result<'a>(
         &self,
         image: ImageBuf,
         backend: &'a dyn ComputeBackend,
@@ -1038,6 +1058,15 @@ impl Pipeline {
         }
         let (image, used_backend) = self.process_scan(image, backend)?;
         Ok((self.apply_post(image), used_backend))
+    }
+
+    /// Compatibility alias for [`Self::process_with_backend_result`].
+    pub fn try_process_with_backend<'a>(
+        &self,
+        image: ImageBuf,
+        backend: &'a dyn ComputeBackend,
+    ) -> Result<(ImageBuf, &'a str), ProcessError> {
+        self.process_with_backend_result(image, backend)
     }
 
     /// The post adjustments, last, on the scanned photograph, clipped to
@@ -1127,12 +1156,15 @@ impl Pipeline {
         print_stage_timing(stage_timings, "rescale", t);
         let (work_w, work_h) = (image.width, image.height);
         image.assert_layout();
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
+            spektrafilm_gpu::cpu_backend::CpuBackend;
         let mut backend = backend;
         if !backend.is_healthy() && self.tile.is_none() {
             tracing::warn!("GPU backend is unhealthy; rendering on CPU");
             backend = &CPU;
-        } else if self.tile.is_none() && let Err(reason) = backend.image_capacity(image.width, image.height) {
+        } else if self.tile.is_none()
+            && let Err(reason) = backend.image_capacity(image.width, image.height)
+        {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
         }
@@ -1144,13 +1176,16 @@ impl Pipeline {
             // These looks replace the scan's output rendering transform. Keep
             // the scan linear until the look is applied.
             render_params.io.output_cctf_encoding = false;
-            render_params.io.output_gamut_compress.algorithm = "off".into();
+            if render_params.io.output_gamut_compress.algorithm != "bhs_u4" {
+                render_params.io.output_gamut_compress.algorithm = "off".into();
+            }
         }
-        let output_gamut = if custom_output {
-            crate::gamut_compression::OutputGamutCompress::identity()
-        } else {
-            self.output_gamut.clone()
-        };
+        let output_gamut =
+            if custom_output && render_params.io.output_gamut_compress.algorithm != "bhs_u4" {
+                crate::gamut_compression::OutputGamutCompress::identity()
+            } else {
+                self.output_gamut.clone()
+            };
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -1159,7 +1194,9 @@ impl Pipeline {
             self.print_exposure_factor,
             self.preflash_raw,
         );
-        if self.tile.is_none() && let Err(reason) = backend.image_capacity(image.width, image.height) {
+        if self.tile.is_none()
+            && let Err(reason) = backend.image_capacity(image.width, image.height)
+        {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
             enable_fast_cpu_luts(&mut render_params, backend);
@@ -1200,7 +1237,9 @@ impl Pipeline {
                 }
                 Ok(None) => {
                     if !backend.is_healthy() {
-                        tracing::warn!("GPU backend lost device during film chain; rendering on CPU");
+                        tracing::warn!(
+                            "GPU backend lost device during film chain; rendering on CPU"
+                        );
                         backend = &CPU;
                         enable_fast_cpu_luts(&mut render_params, backend);
                     }
@@ -1311,12 +1350,9 @@ impl Pipeline {
     /// Pass-1 CPU counterpart of `ChainOutput::GrainUsmSums`: runs filming
     /// through grain USM combine on the CPU for a tile and returns the exact
     /// 64-bit fixed-point (scale 2^16) `[Σbefore_rgb, Σafter_rgb]` over `crop`.
-    pub fn grain_usm_sums_cpu(
-        &self,
-        image: ImageBuf,
-        crop: (u32, u32, u32, u32),
-    ) -> [u64; 6] {
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+    pub fn grain_usm_sums_cpu(&self, image: ImageBuf, crop: (u32, u32, u32, u32)) -> [u64; 6] {
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
+            spektrafilm_gpu::cpu_backend::CpuBackend;
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -1328,7 +1364,9 @@ impl Pipeline {
         let autoexposure_ev = self.frame_autoexposure_ev(&image);
         let phys_size = self.tile.map(|(fw, fh, _, _)| (fw, fh));
         let (phys_w, phys_h) = phys_size.unwrap_or((image.width, image.height));
-        let tile_origin = self.tile.map_or((0, 0, image.width), |(fw, _, ox, oy)| (ox, oy, fw));
+        let tile_origin = self
+            .tile
+            .map_or((0, 0, image.width), |(fw, _, ox, oy)| (ox, oy, fw));
         let log_raw = stages::filming::expose_tiled(
             image,
             &self.film,
@@ -1424,7 +1462,8 @@ impl Pipeline {
         print_stage_timing(stage_timings, "rescale", t);
         let (work_w, work_h) = (image.width, image.height);
         image.assert_layout();
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
+            spektrafilm_gpu::cpu_backend::CpuBackend;
         let mut backend = backend;
         if !backend.is_healthy() {
             tracing::warn!("GPU backend is unhealthy; rendering on CPU");
@@ -1444,7 +1483,8 @@ impl Pipeline {
             self.preflash_raw,
         );
         // GPU fast path: convert, print and scan in one command buffer.
-        let run = |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
+        let run =
+            |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
         match self.try_gpu_resident(
             GpuResidentRequest {
                 image: &image,
@@ -1468,7 +1508,9 @@ impl Pipeline {
             }
             Ok(None) => {
                 if !backend.is_healthy() {
-                    tracing::warn!("GPU backend lost device during convert chain; rendering on CPU");
+                    tracing::warn!(
+                        "GPU backend lost device during convert chain; rendering on CPU"
+                    );
                     backend = &CPU;
                     enable_fast_cpu_luts(&mut render_params, backend);
                 }
@@ -1508,7 +1550,8 @@ impl Pipeline {
     /// without the post adjustments: the convert route's second half, for
     /// the negative's print balance.
     pub fn print_film_density(&self, cmy: ImageBuf) -> ImageBuf {
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
+            spektrafilm_gpu::cpu_backend::CpuBackend;
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -1526,7 +1569,8 @@ impl Pipeline {
     /// negative back to). For a negative's neutral axis
     /// ([`crate::negative::NeutralAxis`]).
     pub fn film_scene(&self, image: ImageBuf) -> ImageBuf {
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
+            spektrafilm_gpu::cpu_backend::CpuBackend;
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -1570,13 +1614,16 @@ impl Pipeline {
         let custom_output = render_look.replaces_output_transform();
         if custom_output {
             render_params.io.output_cctf_encoding = false;
-            render_params.io.output_gamut_compress.algorithm = "off".into();
+            if render_params.io.output_gamut_compress.algorithm != "bhs_u4" {
+                render_params.io.output_gamut_compress.algorithm = "off".into();
+            }
         }
-        let output_gamut = if custom_output {
-            crate::gamut_compression::OutputGamutCompress::identity()
-        } else {
-            self.output_gamut.clone()
-        };
+        let output_gamut =
+            if custom_output && render_params.io.output_gamut_compress.algorithm != "bhs_u4" {
+                crate::gamut_compression::OutputGamutCompress::identity()
+            } else {
+                self.output_gamut.clone()
+            };
         let finish_scan = |mut scan: ImageBuf| {
             if render_look == crate::params::RenderLook::BlenderAgxBase {
                 crate::agx_blender::apply(
@@ -1706,12 +1753,18 @@ impl Pipeline {
         image: &ImageBuf,
         backend: &dyn ComputeBackend,
     ) -> Option<ImageBuf> {
-        if self.params.io.effective_render_look().replaces_output_transform() {
+        if self
+            .params
+            .io
+            .effective_render_look()
+            .replaces_output_transform()
+        {
             return None;
         }
         let run =
             |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
-        let out = self.borrowed_resident(image, None, self.film_cache.is_some(), false, backend, run)?;
+        let out =
+            self.borrowed_resident(image, None, self.film_cache.is_some(), false, backend, run)?;
         let out = self.finish_resident(out, backend);
         Some(self.apply_post(out))
     }
@@ -1731,13 +1784,26 @@ impl Pipeline {
         on_mapped: Box<dyn FnOnce() + Send>,
     ) -> Option<Box<dyn spektrafilm_gpu::PendingFilmChain>> {
         let grain_sums = matches!(&output, spektrafilm_gpu::ChainOutput::GrainUsmSums { .. });
-        if self.params.io.effective_render_look().replaces_output_transform() && !grain_sums {
+        if self
+            .params
+            .io
+            .effective_render_look()
+            .replaces_output_transform()
+            && !grain_sums
+        {
             return None;
         }
         let submit = |params: &spektrafilm_gpu::FilmChainParams<'_>| {
             backend.submit_film_chain(params, output, on_mapped)
         };
-        self.borrowed_resident(image, image_key, self.film_cache.is_some(), grain_sums, backend, submit)
+        self.borrowed_resident(
+            image,
+            image_key,
+            self.film_cache.is_some(),
+            grain_sums,
+            backend,
+            submit,
+        )
     }
 
     /// The finished chain: a scan finished as `process_resident_borrowed`
@@ -1779,9 +1845,14 @@ impl Pipeline {
             &self.params.io.output_color_space,
         );
         backend.resident_chain_applies_post_scan()
-            && !self.params.io.effective_render_look().replaces_output_transform()
+            && !self
+                .params
+                .io
+                .effective_render_look()
+                .replaces_output_transform()
             && output.name == spektrafilm_math::colorspace::SRGB.name
             && self.params.film_render.silver_retention == 0.0
+            && self.params.post.bhs_d6.is_identity()
             && (!self.params.io.output_cctf_encoding || self.gpu_encodes_output())
     }
 
@@ -1795,6 +1866,7 @@ impl Pipeline {
             || !post.background_masks.is_empty()
             || !post.skin_subject_mask_png_base64.is_empty()
             || !post.color_density.is_identity()
+            || !post.bhs_d6.is_identity()
         {
             return None;
         }
@@ -1900,9 +1972,8 @@ impl Pipeline {
         // Exposure-only Prep is a uniform gain: it joins the exposure scale
         // below (float rounding from the CPU's per-pixel multiply, approved
         // for the GPU path), so the upload keeps its source key.
-        let fold_prep_exposure = !self.prep_applied
-            && film_effects
-            && self.params.prep.is_exposure_only();
+        let fold_prep_exposure =
+            !self.prep_applied && film_effects && self.params.prep.is_exposure_only();
         let prep_active = !self.prep_applied
             && film_effects
             && !self.params.prep.is_identity()
@@ -1910,7 +1981,8 @@ impl Pipeline {
         // Other Prep changes the upload, including through its whole-frame spatial base.
         // A source-image cache key cannot identify these newly prepared pixels;
         // a kept prepared frame has its own, so a Lab edit doesn't upload it again.
-        let mut image_key = image_key.filter(|_| !self.params.io.input_cctf_decoding && !prep_active && !self.prep_applied);
+        let mut image_key = image_key
+            .filter(|_| !self.params.io.input_cctf_decoding && !prep_active && !self.prep_applied);
         let image = if prep_active {
             let key = crate::prep::PreparedKey::new(image, &self.params, autoexposure_ev);
             let cached = self
@@ -2002,7 +2074,9 @@ impl Pipeline {
         let front = if converting {
             spektrafilm_gpu::FrontPass::ConvertFilm(self.film_converter().gpu_params())
         } else {
-            let Some(tc_lut) = self.tc_lut.as_ref() else { return Ok(None) };
+            let Some(tc_lut) = self.tc_lut.as_ref() else {
+                return Ok(None);
+            };
             let ref_illuminant = select_illuminant(&self.front_illuminant);
             let mut rgb_to_adapted = spektrafilm_math::spectral::build_rgb_to_adapted_xyz(
                 &self.params.io.input_color_space,
@@ -2095,16 +2169,11 @@ impl Pipeline {
         // viewing illuminant and dye-density wavelength count come from the
         // film, not the print (mirrors the CPU scanning stage, which is
         // handed `self.film` as its profile when scan_film).
-        let scan_profile = if scan_film {
-            &self.film
-        } else {
-            &self.print
-        };
+        let scan_profile = if scan_film { &self.film } else { &self.print };
         // The illuminant, normalization and white come from the f64 tables, as
         // in the CPU scan; the GPU rounds them, and the CMFs, to f32 once.
         let viewing_illu =
-            select_illuminant_f64(&scan_profile.info.viewing_illuminant)
-                .into_owned();
+            select_illuminant_f64(&scan_profile.info.viewing_illuminant).into_owned();
         let n_wl = if scan_film {
             film_channel_density.len()
         } else {
@@ -2132,12 +2201,11 @@ impl Pipeline {
             }
         }
 
-        let (phys_w, phys_h) = self.tile.map_or((image.width, image.height), |(fw, fh, _, _)| (fw, fh));
-        let pix_um = stages::filming::pixel_size_um(
-            self.params.camera.film_format_mm,
-            phys_w,
-            phys_h,
-        );
+        let (phys_w, phys_h) = self
+            .tile
+            .map_or((image.width, image.height), |(fw, fh, _, _)| (fw, fh));
+        let pix_um =
+            stages::filming::pixel_size_um(self.params.camera.film_format_mm, phys_w, phys_h);
 
         // print_exposure_factor × print_exposure, with the B&W printing
         // exposure correction folded in (CPU applies it as a further raw
@@ -2185,11 +2253,8 @@ impl Pipeline {
         // Held in this binding so `&model.density_curves_0` outlives the
         // backend call.
         let dir_inputs = (film_effects && self.params.film_render.dir_couplers.active).then(|| {
-            let pix_um = stages::filming::pixel_size_um(
-                self.params.camera.film_format_mm,
-                phys_w,
-                phys_h,
-            );
+            let pix_um =
+                stages::filming::pixel_size_um(self.params.camera.film_format_mm, phys_w, phys_h);
             let dir = &self.params.film_render.dir_couplers;
             let model = stages::filming::dir_couplers_model(
                 dir,
@@ -2416,7 +2481,38 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spektrafilm_gpu::cpu_backend::CpuBackend;
     use spektrafilm_math::precision::srgb_encode;
+
+    fn test_pipeline(mut params: RuntimeParams) -> Pipeline {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let film = crate::profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+        let print = crate::profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+        params.io.input_color_space = "sRGB".into();
+        Pipeline::new(film, print, params)
+    }
+
+    #[test]
+    fn invalid_input_returns_error_without_panicking() {
+        let mut params = RuntimeParams::default();
+        params.post.background_mask_png_base64 = "not-a-png".into();
+        let pipeline = test_pipeline(params);
+        let image = ImageBuf::from_data(1, 1, vec![from_f64(0.5); 3]);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pipeline.process_with_backend_result(image.clone(), &CpuBackend)
+        }));
+
+        let result = result.expect("fallible processing must not panic");
+        assert!(matches!(result, Err(ProcessError::UnreadableMask(_))));
+
+        let legacy = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pipeline.process_with_backend(image.clone(), &CpuBackend)
+        }))
+        .expect("legacy processing must not panic");
+        assert_eq!(legacy.0.data, image.data);
+        assert_eq!(legacy.1, CpuBackend.name());
+    }
 
     #[test]
     fn custom_output_transform_leaves_post_edits_for_export_caller() {
@@ -2453,6 +2549,22 @@ mod tests {
         post.apply(&mut expected_post);
         post.apply(&mut actual_post);
         assert_eq!(actual_post.data, expected_post.data);
+    }
+
+    #[test]
+    fn pipeline_post_applies_bhs_d6_to_the_finished_scan() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let film = crate::profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+        let print = crate::profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+        let mut params = RuntimeParams::default();
+        params.post.bhs_d6.exposure = 1.0;
+        let pipeline = Pipeline::new(film, print, params);
+        let source = ImageBuf::from_data(1, 1, vec![from_f64(0.5); 3]);
+        let mut expected = source.clone();
+        crate::post::PostProcess::new(&pipeline.params.post, true, "sRGB").apply(&mut expected);
+        assert_eq!(pipeline.apply_post(source).data, expected.data);
+        assert!(!pipeline.params.post.is_identity());
+        assert!(pipeline.display_post().is_none());
     }
 
     /// Clipping the encoded scan gives what clipping before encoding gave,

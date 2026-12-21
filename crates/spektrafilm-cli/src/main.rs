@@ -1,3 +1,5 @@
+//! Command-line film export tool.
+
 use std::path::{Path, PathBuf};
 
 fn boxed_crop(value: &str) -> Result<Box<spektrafilm_io::crop::Crop>, String> {
@@ -293,7 +295,14 @@ fn main() -> Result<()> {
                 &film,
                 paper.as_deref(),
                 scan_film,
-                NegativeOptions { on: negative, scan_light, base_point, auto_print, crop_to_picture, flat_field },
+                NegativeOptions {
+                    on: negative,
+                    scan_light,
+                    base_point,
+                    auto_print,
+                    crop_to_picture,
+                    flat_field,
+                },
                 timings,
                 params_file.as_deref(),
                 raw_wb.as_deref(),
@@ -444,7 +453,8 @@ fn cmd_process(
     if negative.on {
         params.workflow.route = spektrafilm_core::params::ROUTE_CONVERT_PRINT.into();
         if let Some(light) = &negative.scan_light {
-            spektrafilm_core::illuminants::standard_illuminant_f64(light).map_err(anyhow::Error::msg)?;
+            spektrafilm_core::illuminants::standard_illuminant_f64(light)
+                .map_err(anyhow::Error::msg)?;
             params.film_render.convert.scan_illuminant = light.clone();
         }
         if let Some(light) = &negative.flat_field {
@@ -579,7 +589,11 @@ fn cmd_process(
             Err(reason) => spektrafilm_core::flat_field::Applied::not_used(reason),
         };
         match applied.reason {
-            None => eprintln!("Flat field: divided by {}, {} ms", light.display(), t.elapsed().as_millis()),
+            None => eprintln!(
+                "Flat field: divided by {}, {} ms",
+                light.display(),
+                t.elapsed().as_millis()
+            ),
             Some(reason) => eprintln!("Flat field not used: {reason}"),
         }
     }
@@ -826,9 +840,6 @@ fn cmd_export_lut(
     Ok(())
 }
 
-
-
-
 /// `--negative` and its options.
 struct NegativeOptions {
     on: bool,
@@ -859,7 +870,10 @@ impl NegativeOptions {
             .base_point
             .as_deref()
             .map(|text| -> Result<(f64, f64)> {
-                let values: Vec<f64> = text.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>()?;
+                let values: Vec<f64> = text
+                    .split(',')
+                    .map(|v| v.trim().parse())
+                    .collect::<Result<_, _>>()?;
                 match values[..] {
                     [x, y] if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => Ok((x, y)),
                     _ => bail!("--base-point takes x,y fractions of the frame"),
@@ -867,7 +881,8 @@ impl NegativeOptions {
             })
             .transpose()?;
         let frame = negative::analysis_frame(image);
-        let found = negative::detect_base(film, params, &frame, point).map_err(anyhow::Error::msg)?;
+        let found =
+            negative::detect_base(film, params, &frame, point).map_err(anyhow::Error::msg)?;
         params.film_render.base = found.base.clone();
         params.film_render.convert.exposure_compensation_ev = found.exposure_ev;
         let rgb = found.verdict.rgb.map(|v| (v * 1000.0).round() / 1000.0);
@@ -881,14 +896,18 @@ impl NegativeOptions {
             };
             eprintln!("Film base: found {place}, clear film RGB {rgb:?}");
         } else {
-            eprintln!("Film base: no clear film found; guessed from the thinnest part of the frame, RGB {rgb:?}");
+            eprintln!(
+                "Film base: no clear film found; guessed from the thinnest part of the frame, RGB {rgb:?}"
+            );
         }
         eprintln!(
             "  base cyan {:.3} magenta {:.3} yellow {:.3}, scan exposure {:+.2} EV",
             found.base.cyan, found.base.magenta, found.base.yellow, found.exposure_ev
         );
         if !found.looks_negative {
-            eprintln!("Warning: this doesn't look like a colour negative (no orange base, or colours the film can't hold)");
+            eprintln!(
+                "Warning: this doesn't look like a colour negative (no orange base, or colours the film can't hold)"
+            );
         }
         // The picture's rectangle maps directly onto --crop.
         let picture = found.verdict.picture.as_ref().map(|p| {
@@ -904,8 +923,13 @@ impl NegativeOptions {
             eprintln!("Picture: the film's edges weren't found");
         }
         // As the app balances a negative it reads (`negative_base`).
-        let neutral = spektrafilm_core::negative::neutral_balance(film.clone(), print.clone(), params, data_dir)
-            .map_err(anyhow::Error::msg)?;
+        let neutral = spektrafilm_core::negative::neutral_balance(
+            film.clone(),
+            print.clone(),
+            params,
+            data_dir,
+        )
+        .map_err(anyhow::Error::msg)?;
         let (m, y) = (neutral.m_filter_shift, neutral.y_filter_shift);
         params.enlarger.m_filter_shift = m as f32;
         params.enlarger.y_filter_shift = y as f32;
@@ -913,10 +937,20 @@ impl NegativeOptions {
         // The app's bounds: the picture, when it lies inside the frame.
         let bounds = picture
             .filter(|crop| crop.validate().is_ok())
-            .and_then(|c| negative::PictureBounds::new([c.x, c.y, c.x + c.width, c.y + c.height]).ok())
+            .and_then(|c| {
+                negative::PictureBounds::new([c.x, c.y, c.x + c.width, c.y + c.height]).ok()
+            })
             .unwrap_or_default();
         if self.auto_print {
-            let auto = negative::auto_print(film.clone(), print.clone(), params, data_dir, &frame, &bounds).map_err(anyhow::Error::msg)?;
+            let auto = negative::auto_print(
+                film.clone(),
+                print.clone(),
+                params,
+                data_dir,
+                &frame,
+                &bounds,
+            )
+            .map_err(anyhow::Error::msg)?;
             params.enlarger.m_filter_shift = auto.m_filter_shift as f32;
             params.enlarger.y_filter_shift = auto.y_filter_shift as f32;
             params.enlarger.print_exposure = auto.print_exposure as f32;
@@ -926,12 +960,22 @@ impl NegativeOptions {
             );
         } else {
             // Each frame gets its own print exposure, as the app meters it.
-            match negative::meter_print_exposure(film.clone(), print.clone(), params, data_dir, &frame, &bounds) {
+            match negative::meter_print_exposure(
+                film.clone(),
+                print.clone(),
+                params,
+                data_dir,
+                &frame,
+                &bounds,
+            ) {
                 Ok(exposure) => {
                     params.enlarger.print_exposure = exposure as f32;
                     eprintln!("Print exposure metered: {exposure:.3}");
                 }
-                Err(reason) => eprintln!("Print exposure not metered ({reason}); kept at {:.3}", params.enlarger.print_exposure),
+                Err(reason) => eprintln!(
+                    "Print exposure not metered ({reason}); kept at {:.3}",
+                    params.enlarger.print_exposure
+                ),
             }
         }
         eprintln!("Negative prepared: {} ms", t.elapsed().as_millis());

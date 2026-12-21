@@ -2,24 +2,23 @@
 
 ## Problem
 
-Export currently sends photographs with a Retouch look through the optional
-RapidRetouch sidecar. Missing models, sidecar crashes, and per-photo failures
-make otherwise valid Negs exports fail. AppImage builds must not require this
-external runtime.
+Retouch is paused after exports failed while reading full-size TIFF
+intermediates (`Memory limit exceeded`). Legacy Retouch values must not reach
+photo sidecars or native exports while the native implementation is rebuilt.
 
 ## Goal
 
-Move Retouch execution into Negs Rust crates and keep export self-contained.
-Retouch export must use the same native job, scratch, cancellation, progress,
-and atomic publish path as every other edit.
+Rebuild Retouch execution inside Negs Rust crates. Native exports must stay
+self-contained while Retouch remains paused.
 
 ## Scope
 
 - Define native retouch operations and serialized edit contract.
 - Select an open-source model/runtime with Linux GPU support and compatible
   research/non-commercial licensing before adding model downloads.
-- Keep models optional for the Retouch tab, but never require them for normal
-  export.
+- Keep Retouch disabled until native processing is ready; normal exports never
+  call its sidecar or create Retouch TIFF intermediates.
+- Remove legacy Retouch values from photo sidecars; preserve all other edits.
 - Bound memory and process one photograph at a time.
 - Preserve masks, undo, sidecars, progress, and export cancellation.
 - Add CPU/GPU capability diagnostics; no silent external sidecar fallback.
@@ -28,8 +27,9 @@ and atomic publish path as every other edit.
 
 - AppImage exports photographs with no RapidRetouch installation or model
   directory.
-- A photo with Retouch state cannot make a normal native export fail because a
-  sidecar is missing or crashed.
+- Native exports succeed with legacy Retouch data in an input sidecar and do
+  not create Retouch intermediate files.
+- Sidecar decoding drops legacy Retouch values; sidecar writes omit them.
 - Native retouch output matches the preview within the documented tolerance.
 - Headless harness exports RAW fixtures with and without Retouch state and
   records screenshots, timing, backend, and peak RSS.

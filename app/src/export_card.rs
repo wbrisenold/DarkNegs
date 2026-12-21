@@ -334,21 +334,15 @@ impl ExportCard {
 /// Opens the card for Save Preview (`export` false) or File › Export: the
 /// Library selection or the open photograph exports as separate files.
 pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
-    open_with(app, export, false, cx);
+    open_with(app, export, cx);
 }
 
 /// The title bar's Export opens the same separate-photo flow.
 pub fn open_last(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    open_with(app, true, false, cx);
+    open_with(app, true, cx);
 }
 
-/// The Retouch panel's Export: the open photograph alone, even when the
-/// strip or grid has another selection.
-pub fn open_photo(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    open_with(app, true, true, cx);
-}
-
-fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<NegsApp>) {
+fn open_with(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     // Taken first: a refused open must not leave the pass queue for a later
     // export.
     let pass_queue = app.pass_export.take();
@@ -357,11 +351,6 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     }
     // The workspace replaces the panel; the batch itself keeps running.
     app.hide_progress();
-    if current && app.model.source.is_none() {
-        app.model.refuse("Open a photograph first.");
-        cx.notify();
-        return;
-    }
     let appending = export && app.model.batch_running();
     let refusal = if !export {
         app.model.save_refusal()
@@ -371,7 +360,7 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
         } else {
             None
         }
-    } else if current || app.model.exports_single() {
+    } else if app.model.exports_single() {
         app.model.export_refusal()
     } else if app.model.export_targets().is_empty() {
         Some("Select photographs in the Library to export.")
@@ -396,8 +385,6 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     };
     let mut queue = if !export {
         Vec::new()
-    } else if current {
-        app.model.library_item().into_iter().collect()
     } else if let Some(targets) = pass_queue {
         targets
     } else {
@@ -412,14 +399,11 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
         Job::Preview
     };
     let choices = Choices::from_prefs(&model.prefs);
-    let mut extras = if matches!(job, Job::Batch { .. }) {
+    let extras = if matches!(job, Job::Batch { .. }) {
         String::new()
     } else {
         model.save_extras()
     };
-    if matches!(job, Job::Export) && model.state.retouch_look().is_some() {
-        extras += " Reruns Retouch at the chosen export size.";
-    }
     let folder = model
         .batch
         .as_ref()
@@ -662,12 +646,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         cx.notify();
         return;
     }
-    let retouch_single = matches!(job, Job::Export) && app.model.state.retouch_look().is_some();
-    if job.exports()
-        && (matches!(job, Job::Batch { .. })
-            || choices.social.is_some()
-            || retouch_single
-            || appending)
+    if job.exports() && (matches!(job, Job::Batch { .. }) || choices.social.is_some() || appending)
     {
         let mut options = choices.batch_options(
             app.model.prefs.low_memory_export,
@@ -676,7 +655,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         // A single photo keeps the sheet's typed name; a batch uses its template.
         let single_named = matches!(job, Job::Export)
             && queue.len() == 1
-            && (appending || choices.social.is_some() || retouch_single);
+            && (appending || choices.social.is_some());
         let named = single_named
             .then(|| {
                 let typed = if name.is_empty() {
@@ -827,7 +806,10 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
                         app.model.export_batch(
                             targets,
                             folder,
-                            choices.batch_options(app.model.prefs.low_memory_export, app.model.prefs.fast_grain),
+                            choices.batch_options(
+                                app.model.prefs.low_memory_export,
+                                app.model.prefs.fast_grain,
+                            ),
                             named,
                         );
                     } else {

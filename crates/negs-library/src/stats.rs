@@ -6,7 +6,10 @@ use crate::cull::Analysis;
 
 /// The four histograms' fixed ladders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(clippy::exhaustive_enums, reason = "closed metric set matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed metric set matched exhaustively in app"
+)]
 pub enum Metric {
     /// Focal length in millimetres.
     Focal,
@@ -113,8 +116,21 @@ pub fn shutter_index(seconds: f64) -> Option<usize> {
     if seconds <= 0.0 || seconds.is_nan() {
         return None;
     }
-    let ladder = [1.0 / 1000.0, 1.0 / 500.0, 1.0 / 250.0, 1.0 / 125.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0];
-    Some(ladder.iter().position(|limit| seconds <= *limit).unwrap_or(7))
+    let ladder = [
+        1.0 / 1000.0,
+        1.0 / 500.0,
+        1.0 / 250.0,
+        1.0 / 125.0,
+        1.0 / 60.0,
+        1.0 / 30.0,
+        1.0 / 15.0,
+    ];
+    Some(
+        ladder
+            .iter()
+            .position(|limit| seconds <= *limit)
+            .unwrap_or(7),
+    )
 }
 
 /// ISO's bar index, or `None` for a non-positive value.
@@ -143,7 +159,11 @@ pub fn parse_day(text: &str) -> Option<i64> {
     let year: i64 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
     let day: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || day < 1 || day > month_length(year, month) {
+    if parts.next().is_some()
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > month_length(year, month)
+    {
         return None;
     }
     Some(days_from_civil(year, month, day))
@@ -186,13 +206,22 @@ pub fn civil_from_days(days: i64) -> (i64, u32, i64) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let year = year_of_era + era * 400;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 };
-    (if month <= 2 { year + 1 } else { year }, u32::try_from(month).unwrap_or(1), day)
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    (
+        if month <= 2 { year + 1 } else { year },
+        u32::try_from(month).unwrap_or(1),
+        day,
+    )
 }
 
 #[cfg(test)]
@@ -217,10 +246,23 @@ mod tests {
 
     #[test]
     fn a_bar_matches_the_frames_the_ladder_puts_in_it() {
-        let frame = Analysis { focal_length_mm: Some(50.0), ..Analysis::default() };
-        let bar = StatFilter { metric: Metric::Focal, index: 3, title: "50 – 69 mm".into() };
+        let frame = Analysis {
+            focal_length_mm: Some(50.0),
+            ..Analysis::default()
+        };
+        let bar = StatFilter {
+            metric: Metric::Focal,
+            index: 3,
+            title: "50 – 69 mm".into(),
+        };
         assert!(bar.matches(&frame));
-        assert!(!StatFilter { index: 2, ..bar.clone() }.matches(&frame));
+        assert!(
+            !StatFilter {
+                index: 2,
+                ..bar.clone()
+            }
+            .matches(&frame)
+        );
         assert!(!bar.matches(&Analysis::default()), "no value, no bar");
     }
 
@@ -229,7 +271,10 @@ mod tests {
         for (year, month, date) in [(2025, 12, 6), (2026, 1, 1), (1970, 1, 1), (1969, 12, 31)] {
             let day = days_from_civil(year, month, date);
             assert_eq!(civil_from_days(day), (year, month, date));
-            assert_eq!(parse_day(&format!("{year:04}-{month:02}-{date:02}")), Some(day));
+            assert_eq!(
+                parse_day(&format!("{year:04}-{month:02}-{date:02}")),
+                Some(day)
+            );
         }
         assert_eq!(parse_day("2026-02-30"), None);
         assert_eq!(weekday(days_from_civil(1970, 1, 1)), 4, "a Thursday");

@@ -20,6 +20,7 @@ use negs_app::masks::{MaskField, MaskSource, PromptMode, PromptPolarity, RangePa
 use negs_app::model::{Model, Pane, dirty};
 use negs_app::negative::Pick;
 use negs_app::overlay::Overlay;
+use negs_scopes::Mode;
 use negs_app::session::SCOPE_HEIGHTS;
 use negs_app::state;
 use negs_app::theme::DISABLED_OPACITY;
@@ -48,7 +49,7 @@ use crate::widgets::tone_graph::{ToneGraphState, render_tone_graph};
 pub const INSPECTOR_MIN_WIDTH: f32 = 380.0;
 pub const INSPECTOR_MAX_WIDTH: f32 = 440.0;
 pub const CANVAS_MIN_WIDTH: f32 = 640.0;
-/// The Mac's first inspector frame (`EditorWindowController`): 400, held
+/// First inspector frame: 400, held
 /// between 380 and 440.
 pub const INSPECTOR_DEFAULT_WIDTH: f32 = 404.0;
 pub const PANE_HEADER_HEIGHT: f32 = 42.0;
@@ -61,7 +62,7 @@ pub fn tab_edits_anchor_y(scope_height: f64) -> f32 {
 }
 
 /// Returns true when `row_id` belongs inside an indented `RevealedRows` group
-/// with a `1 px` `track` vertical rule (`L21`, matching `Inspector.swift:244-254`).
+/// with a `1 px` `track` vertical rule.
 pub fn is_revealed_row(row_id: RowId) -> bool {
     schema::rows().get(row_id).is_some_and(|r| {
         matches!(
@@ -126,6 +127,8 @@ pub struct InspectorState {
     pub active_slider_drag: Option<SliderDrag>,
     pub hovered_slider: Option<RowId>,
     pub active_scope_drag: Option<ScopeHeightDrag>,
+    /// U2 scope views popover open.
+    pub scope_views_open: bool,
     pub slider_bounds: HashMap<RowId, Bounds<Pixels>>,
     pub editing_slider: Option<(RowId, InlineTextState)>,
     pub longest_side_input: InlineTextState,
@@ -164,6 +167,7 @@ impl InspectorState {
             active_slider_drag: None,
             hovered_slider: None,
             active_scope_drag: None,
+            scope_views_open: false,
             slider_bounds: HashMap::new(),
             editing_slider: None,
             longest_side_input: InlineTextState::new(cx.focus_handle(), ""),
@@ -203,6 +207,7 @@ impl InspectorState {
         self.open_tab_edits = None;
         self.open_color_picker = None;
         self.open_reset_options = false;
+        self.scope_views_open = false;
     }
 
     pub fn set_track_bounds(&mut self, row_id: RowId, bounds: Bounds<Pixels>) {
@@ -214,6 +219,7 @@ impl InspectorState {
 pub fn inspector_ui(model: &Model) -> InspectorUi<'_> {
     InspectorUi {
         tab: Tab::from_title(model.prefs.tab()),
+        panel_tabs: &model.prefs.inspector_panel_tabs,
         expanded: Expanded::Titles(&model.prefs.expanded_adjustments),
         decimal: '.',
     }
@@ -1607,7 +1613,7 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
 /// Output tab footer (`ExportFoot`, `L24`): top `1 px` `line` rule, centered
 /// Newsreader `14 pt` italic summary, `36 px` `r = 3` `fill` button
 /// `"Export Photograph…"` in Newsreader `18 pt` `700` `on_fill` with `1 px`
-/// press sink, plus centered italic Lightroom `WordButton`s when installed.
+/// press sink, plus centered italic external-open actions when installed.
 fn render_output_foot(
     app: &NegsApp,
     view: &InspectorView,
@@ -1688,7 +1694,7 @@ fn render_output_foot(
                         } else {
                             "the photograph".to_string()
                         };
-                        let shortcut = if kind == negs_app::lightroom::Kind::Cloud {
+                        let shortcut = if kind == negs_app::handoff::Kind::Cloud {
                             " (Alt+Ctrl+E)"
                         } else {
                             ""
@@ -2344,9 +2350,12 @@ pub fn render_inspector_column(
             app.model.histogram.clone(),
             plane_img,
             overlay_mode,
+            negs_app::overlay::WorkingSpace::from_key(&app.model.prefs.scope_working_space),
+            app.model.prefs.scope_skin_hue,
+            app.inspector.scope_views_open,
             &theme,
             cx,
-            |this, mode, _window, cx| {
+            |this: &mut NegsApp, mode: Mode, _window, cx: &mut Context<NegsApp>| {
                 let pref = mode_pref(mode);
                 if this.model.prefs.scope_mode != pref {
                     this.model.prefs.scope_mode = pref.into();
@@ -2358,7 +2367,7 @@ pub fn render_inspector_column(
                     cx.notify();
                 }
             },
-            |this, overlay, _window, cx| {
+            |this: &mut NegsApp, overlay: Overlay, _window, cx: &mut Context<NegsApp>| {
                 let current = Overlay::from_key(&this.model.prefs.overlay_mode);
                 this.model.set_overlay(if current == overlay {
                     Overlay::Off
@@ -2367,7 +2376,27 @@ pub fn render_inspector_column(
                 });
                 cx.notify();
             },
-            |this, event, _window, cx| {
+            |this: &mut NegsApp, _window, cx: &mut Context<NegsApp>| {
+                this.inspector.scope_views_open = !this.inspector.scope_views_open;
+                cx.notify();
+            },
+            |this: &mut NegsApp, space: negs_app::overlay::WorkingSpace, _window, cx: &mut Context<NegsApp>| {
+                if this.model.prefs.scope_working_space != space.key() {
+                    this.model.prefs.scope_working_space = space.key().into();
+                    this.model.prefs.save();
+                    this.model.refresh_scopes();
+                    cx.notify();
+                }
+            },
+            |this: &mut NegsApp, hue: f64, _window, cx: &mut Context<NegsApp>| {
+                if (this.model.prefs.scope_skin_hue - hue).abs() > f64::EPSILON {
+                    this.model.prefs.scope_skin_hue = hue;
+                    this.model.prefs.save();
+                    this.model.refresh_scopes();
+                    cx.notify();
+                }
+            },
+            |this: &mut NegsApp, event: &MouseDownEvent, _window, cx: &mut Context<NegsApp>| {
                 if event.click_count >= 2 {
                     this.inspector.scope_height = SCOPE_HEIGHTS.0;
                     this.model.prefs.scope_height = SCOPE_HEIGHTS.0;
@@ -2416,15 +2445,6 @@ pub fn render_inspector_column(
             };
 
         let rows = drawn_rows(&app.model, &view);
-        let wb_anchor = rows
-            .iter()
-            .filter(|id| {
-                view.rows
-                    .get(**id)
-                    .is_some_and(|row| is_white_balance_row(row.kind))
-            })
-            .next_back()
-            .copied();
         for (idx, id) in rows.into_iter().enumerate() {
             let row = &view.rows[id];
             let el = render_row(app, row, idx == 0, prev_visible_kind, &theme, window, cx);
@@ -2447,9 +2467,6 @@ pub fn render_inspector_column(
             } else {
                 flush_revealed(&mut revealed_batch, &mut visible_elements, theme.track);
                 visible_elements.push(wrapped);
-            }
-            if Some(row.id) == wb_anchor && app.model.is_raw {
-                visible_elements.push(render_white_balance_pad(app, &theme, cx));
             }
         }
         flush_revealed(&mut revealed_batch, &mut visible_elements, theme.track);
@@ -2541,6 +2558,7 @@ pub fn render_inspector_column(
                         || this.inspector.open_tab_edits.is_some()
                         || this.inspector.open_color_picker.is_some()
                         || this.inspector.open_reset_options
+                        || this.inspector.scope_views_open
                     {
                         this.inspector.close_popovers();
                         cx.notify();
@@ -4255,206 +4273,6 @@ fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) 
     cx.notify();
 }
 
-// MARK: White balance pad
-
-fn is_white_balance_row(kind: Option<Kind>) -> bool {
-    match kind {
-        Some(Kind::Choice(_, path, _)) => path == "io.raw_white_balance.mode",
-        Some(Kind::Slider(adjustment)) => adjustment.path().starts_with("io.raw_white_balance"),
-        _ => false,
-    }
-}
-
-/// Light › White balance: the RAW pad, its Kelvin and tint, and Reset
-/// (`RawWhiteBalancePad` in `Inspector.swift`).
-fn render_white_balance_pad(
-    app: &NegsApp,
-    theme: &GpuiTheme,
-    cx: &mut Context<NegsApp>,
-) -> AnyElement {
-    let value = |path: &str| app.model.value(path).clone();
-    let (kelvin, tint) = app.model.white_balance_values();
-    let changed = [
-        "io.raw_white_balance.mode",
-        "io.raw_white_balance.temperature",
-        "io.raw_white_balance.tint",
-    ]
-    .iter()
-    .any(|path| value(path) != *app.model.default_value(path));
-    let labels = |lead: &'static str, middle: String, trail: &'static str| {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .w_full()
-            .font(theme.ui_font(FontWeight::SEMIBOLD))
-            .text_size(px(8.5))
-            .text_color(theme.dim)
-            .child(lead)
-            .child(middle)
-            .child(trail)
-            .into_any_element()
-    };
-    let top = labels("COOL", format!("{kelvin:.0} K"), "WARM");
-    let bottom = labels(
-        "GREEN",
-        format!("Tint {:.0}", white_balance_tint(tint)),
-        "MAGENTA",
-    );
-    let reset = render_word_button(
-        "wb-pad-reset",
-        "Reset",
-        12.0,
-        changed,
-        Some("Puts the RAW white balance back where it started.".into()),
-        theme,
-        cx,
-        |this, _window, cx| {
-            this.model.reset_white_balance();
-            this.after_model_update(cx);
-            cx.notify();
-        },
-    );
-    div()
-        .w_full()
-        .px(px(GUTTER))
-        .py(px(6.0))
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .child(
-                    div()
-                        .font(theme.ui_font(FontWeight::MEDIUM))
-                        .text_size(px(11.0))
-                        .text_color(theme.dim)
-                        .child("RAW balance · before film"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(render_word_button(
-                            "wb-pick",
-                            if app.inspector.wb_picking { "Picking…" } else { "Pick" },
-                            12.0,
-                            true,
-                            Some("Click a neutral part of the photograph: grey card, white shirt, concrete. Kelvin and tint change to make that spot grey.".into()),
-                            theme,
-                            cx,
-                            |this, _window, cx| {
-                                this.inspector.wb_picking = !this.inspector.wb_picking;
-                                cx.notify();
-                            },
-                        ))
-                        .child(reset),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(5.0))
-                .child(render_wb_preset_button(app, theme, cx, "wb-as-shot", "As Shot", "as_shot"))
-                .child(render_wb_preset_button(app, theme, cx, "wb-daylight", "Daylight", "daylight"))
-                .child(render_wb_preset_button(app, theme, cx, "wb-tungsten", "Tungsten", "tungsten")),
-        )
-        .child(top)
-        .child(
-            crate::widgets::wb_pad::render(
-                cx.entity(),
-                app.inspector.wb_bounds.clone(),
-                kelvin,
-                tint,
-                true,
-                theme.paper,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                    let Some(bounds) = *this.inspector.wb_bounds.borrow() else {
-                        return;
-                    };
-                    this.model.begin_interaction();
-                    this.inspector.wb_dragging = true;
-                    let (temperature, tint) = crate::widgets::wb_pad::position(bounds, event.position);
-                    this.model.set_white_balance_pad(temperature, tint);
-                    this.after_model_update(cx);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if !this.inspector.wb_dragging {
-                    return;
-                }
-                let Some(bounds) = *this.inspector.wb_bounds.borrow() else {
-                    return;
-                };
-                let (temperature, tint) = crate::widgets::wb_pad::position(bounds, event.position);
-                this.model.set_white_balance_pad(temperature, tint);
-                this.after_model_update(cx);
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    if !this.inspector.wb_dragging {
-                        return;
-                    }
-                    this.inspector.wb_dragging = false;
-                    this.model.end_interaction("RAW White Balance");
-                    this.after_model_update(cx);
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(bottom)
-        .when(app.inspector.wb_picking, |el| {
-            el.child(
-                div()
-                    .font(theme.ui_font(FontWeight::NORMAL))
-                    .text_size(px(11.0))
-                    .text_color(theme.accent)
-                    .child("Click a neutral part of the photo."),
-            )
-        })
-        .into_any_element()
-}
-
-fn render_wb_preset_button(
-    app: &NegsApp,
-    theme: &GpuiTheme,
-    cx: &mut Context<NegsApp>,
-    id: &'static str,
-    label: &'static str,
-    mode: &'static str,
-) -> impl IntoElement {
-    let active = app.model.value("io.raw_white_balance.mode") == &serde_json::Value::String(mode.into());
-    render_outlined_button(
-        id,
-        if active { format!("✓ {label}") } else { label.into() },
-        true,
-        Some(format!("Use {label} RAW white balance.").into()),
-        theme,
-        cx,
-        move |this, _window, cx| {
-            this.model.set_white_balance_preset(mode, label);
-            this.after_model_update(cx);
-            cx.notify();
-        },
-    )
-}
-
-/// The tint as the pad's signed amount.
-fn white_balance_tint(tint: f64) -> f64 {
-    negs_app::white_balance::tint_amount(tint).round()
-}
-
 // MARK: Retouch
 
 fn retouch_row(row_id: RowId) -> bool {
@@ -4647,7 +4465,7 @@ fn render_retouch_panel(
             Some("Opens Quick Export for this photograph. The retouch rerenders at the chosen export size.".into()),
             theme,
             cx,
-            |this, _window, cx| crate::export_card::open_photo(this, cx),
+            |this, _window, cx| crate::export_card::open(this, true, cx),
         ));
         actions = actions.child(render_word_button(
             "retouch-check",
@@ -4832,7 +4650,7 @@ mod tests {
     }
 
     #[test]
-    fn revealed_rows_and_group_rules_match_swiftui() {
+    fn revealed_rows_and_group_rules_match_native_ui() {
         let all = schema::rows();
         let wb_temp = all
             .iter()

@@ -1,22 +1,22 @@
-//! Open in Lightroom (ticket 48, the Mac's `Lightroom.swift`): photographs
+//! Open in target application (ticket 48, the Mac's `target application.swift`): photographs
 //! developed to 16-bit TIFFs by the batch exporter, then handed to
-//! Lightroom in one launch, so it asks once ("Add 12 Photos").
+//! target application in one launch, so it asks once ("Add 12 Photos").
 //!
-//! The cloud Lightroom copies what it adds into its own library, so its
-//! TIFFs wait in Negs' cache folder and are deleted once Lightroom has its
-//! copy, or after a week. Lightroom Classic adds files where they are, so
+//! The cloud target application copies what it adds into its own library, so its
+//! TIFFs wait in Negs' cache folder and are deleted once target application has its
+//! copy, or after a week. target application Classic adds files where they are, so
 //! its TIFFs go to a folder in Pictures and are never deleted by Negs.
 //!
 //! On Windows both come from Adobe's Creative Cloud installer: they are
-//! found from their uninstall entries (`DisplayName` "Adobe Lightroom" and
-//! "Adobe Lightroom Classic", `InstallLocation`), then App Paths, then the
+//! found from their uninstall entries (`DisplayName` "Adobe target application" and
+//! "Adobe target application Classic", `InstallLocation`), then App Paths, then the
 //! default folders under Program Files. Files are handed over as the
 //! executable's arguments, as Explorer's Open With does.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Which Lightroom a send is for.
+/// Which target application a send is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Cloud,
@@ -25,7 +25,7 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [Kind; 2] = [Kind::Cloud, Kind::Classic];
-    /// As a batch's journal keeps it (`batch::Options::lightroom`).
+    /// As a batch's journal keeps it (`batch::Options::handoff`).
     pub fn key(self) -> &'static str {
         match self {
             Kind::Cloud => "cloud",
@@ -47,7 +47,7 @@ impl Kind {
     }
 }
 
-/// The Lightroom executables installed, as found after launch.
+/// The target application executables installed, as found after launch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Apps {
     pub cloud: Option<PathBuf>,
@@ -69,10 +69,10 @@ impl Apps {
 
 /// `IMG_0412-Negs.tif`, as the batch's custom naming makes it.
 pub const NAMING: &str = "{name}-Negs";
-/// A cloud TIFF Lightroom never copied (Cancel, or a library elsewhere) is deleted after this.
+/// A cloud TIFF target application never copied (Cancel, or a library elsewhere) is deleted after this.
 pub const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// "Open in Lightroom", or "Open 12 Photographs in Lightroom Classic".
+/// "Open in target application", or "Open 12 Photographs in target application Classic".
 pub fn menu_title(kind: Kind, count: usize) -> String {
     if count > 1 { format!("Open {count} Photographs in {}", kind.title()) } else { format!("Open in {}", kind.title()) }
 }
@@ -84,7 +84,7 @@ pub fn pictures() -> PathBuf {
 
 // MARK: Detection
 
-/// Finds Lightroom and Lightroom Classic. Never on the launch path.
+/// Finds target application and target application Classic. Never on the launch path.
 #[cfg(windows)]
 pub fn detect() -> Apps {
     let mut apps = Apps::default();
@@ -108,7 +108,7 @@ pub fn detect() -> Apps {
         }
     }
     if apps.cloud.is_none() && apps.classic.is_none() {
-        // App Paths names one `lightroom.exe`: which one it is, by its folder.
+        // App Paths names one `handoff.exe`: which one it is, by its folder.
         if let Some(exe) = app_path("lightroom.exe").filter(|p| p.is_file()) {
             let classic = exe.to_string_lossy().to_lowercase().contains("classic");
             if classic { apps.classic = Some(exe) } else { apps.cloud = Some(exe) }
@@ -148,7 +148,7 @@ pub fn detect() -> Apps {
     Apps::default()
 }
 
-/// Which Lightroom an uninstall entry's name is, if either.
+/// Which target application an uninstall entry's name is, if either.
 pub fn kind_of(display_name: &str) -> Option<Kind> {
     let name = display_name.trim().to_lowercase();
     if !name.starts_with("adobe lightroom") && !name.starts_with("lightroom") {
@@ -232,10 +232,10 @@ fn app_path(exe: &str) -> Option<PathBuf> {
     None
 }
 
-// MARK: Lightroom's library
+// MARK: target application's library
 
 /// Each catalog's `originals` folder in every `*.lrlibrary` in Pictures:
-/// `Lightroom Library.lrlibrary/<catalog id>/originals`. Internal and
+/// `target application Library.lrlibrary/<catalog id>/originals`. Internal and
 /// undocumented, so only a hint for cleanup.
 pub fn libraries(pictures: &Path) -> Vec<PathBuf> {
     let Ok(bundles) = std::fs::read_dir(pictures) else { return vec![] };
@@ -247,8 +247,8 @@ pub fn libraries(pictures: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Each catalog's `originals` folder of Lightroom on Windows, where its
-/// local storage is unless moved: `%LOCALAPPDATA%\Adobe\Lightroom CC\Data\
+/// Each catalog's `originals` folder of target application on Windows, where its
+/// local storage is unless moved: `%LOCALAPPDATA%\Adobe\target application CC\Data\
 /// <catalog id>\originals` (seen 2026-11-19, the same date folders as the
 /// Mac's library). Internal and undocumented, so only a hint for cleanup.
 pub fn local_libraries(local_app_data: &Path) -> Vec<PathBuf> {
@@ -361,15 +361,15 @@ pub fn capture_date(file: &Path) -> Option<Day> {
     ascii(ifd0.iter().find(|e| e.0 == 0x0132))
 }
 
-/// Whether Lightroom has its copy: the same name and size in one of the
+/// Whether target application has its copy: the same name and size in one of the
 /// capture date's folders of any library.
 pub fn copied(name: &str, size: u64, capture: Option<Day>, libraries: &[PathBuf]) -> bool {
     libraries.iter().any(|library| date_folders(capture).iter().any(|folder| std::fs::metadata(library.join(folder).join(name)).is_ok_and(|m| m.len() == size)))
 }
 
-/// A cloud TIFF gets a name its capture-date folders in Lightroom's
+/// A cloud TIFF gets a name its capture-date folders in target application's
 /// library don't have yet, so finding that name there later means
-/// Lightroom copied this file (and a photograph sent again is a new one).
+/// target application copied this file (and a photograph sent again is a new one).
 pub fn unique_in_library(file: &Path, libraries: &[PathBuf]) -> PathBuf {
     let capture = capture_date(file);
     let folders: Vec<PathBuf> = libraries.iter().flat_map(|l| date_folders(capture).into_iter().map(move |f| l.join(f))).collect();
@@ -388,14 +388,14 @@ pub fn unique_in_library(file: &Path, libraries: &[PathBuf]) -> PathBuf {
 /// What a cleanup pass found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cleanup {
-    /// Deleted because Lightroom has a copy, or because they're older than a week.
+    /// Deleted because target application has a copy, or because they're older than a week.
     pub copied: usize,
     pub expired: usize,
-    /// Still waiting for Lightroom.
+    /// Still waiting for target application.
     pub waiting: usize,
 }
 
-/// Deletes the cloud folder's TIFFs that Lightroom has copied, and those
+/// Deletes the cloud folder's TIFFs that target application has copied, and those
 /// older than a week. Off the UI thread; cheap when nothing waits.
 pub fn clean_up(folder: &Path, libraries: Option<&[PathBuf]>, now: SystemTime) -> Cleanup {
     let mut result = Cleanup::default();
@@ -448,9 +448,9 @@ pub fn delete_sent(folder: &Path) {
 
 // MARK: Opening
 
-/// Hands `files` to Lightroom at `app` in one launch, so it asks once. A
-/// Lightroom that isn't running is started first and given its window and
-/// 3 s more, as the Mac does (a Lightroom starting up dropped files handed
+/// Hands `files` to target application at `app` in one launch, so it asks once. A
+/// target application that isn't running is started first and given its window and
+/// 3 s more, as the Mac does (a target application starting up dropped files handed
 /// to it on the Mac); `starting` says so. Blocks: run it off the UI thread.
 #[cfg(all(windows, not(test)))]
 pub fn open(files: &[PathBuf], app: &Path, starting: impl FnOnce()) -> anyhow::Result<()> {
@@ -551,7 +551,7 @@ mod tests {
         assert!(Apps::default().kinds().is_empty());
     }
 
-    /// Lightroom gets every file in one command line, each quoted, spaces
+    /// target application gets every file in one command line, each quoted, spaces
     /// and all. On a PC with it, `NEGS_EXPECT_LIGHTROOM` names the
     /// executable detection must find (nothing is launched).
     #[test]
@@ -578,7 +578,7 @@ mod tests {
     }
 
     /// The Mac's cleanup: a copied file goes, an old one goes, the rest wait;
-    /// a name Lightroom's library has is numbered before it's sent.
+    /// a name target application's library has is numbered before it's sent.
     #[test]
     fn cleanup_deletes_what_lightroom_copied_and_what_is_old() {
         let dir = std::env::temp_dir().join(format!("negs-lightroom-{}", std::process::id()));
@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(cleanup, Cleanup { copied: 1, expired: 0, waiting: 2 });
         let week = SystemTime::now() + KEEP + Duration::from_secs(60);
         assert_eq!(clean_up(&folder, Some(&[]), week), Cleanup { copied: 0, expired: 2, waiting: 0 });
-        // Settings › Lightroom: what's left, and Delete Sent Copies (TIFFs only).
+        // Settings › target application: what's left, and Delete Sent Copies (TIFFs only).
         std::fs::write(folder.join("d-Negs.tif"), b"dddddd").unwrap();
         std::fs::write(folder.join("notes.txt"), b"nn").unwrap();
         assert_eq!(size_of(&folder), Some(8));

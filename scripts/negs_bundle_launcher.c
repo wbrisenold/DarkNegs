@@ -17,7 +17,12 @@ int main(int argc, char **argv) {
     char bridge[PATH_MAX];
     if (snprintf(bridge, sizeof(bridge), "%s/spektrafilm", self) >= (int)sizeof(bridge)) return 127;
     setenv("NEGS_ALLOW_MULTIPLE", "1", 1);
+    setenv("NEGS_BUNDLE_ROOT", self, 1);
     setenv("SPEKTRAFILM_ROOT", self, 1);
+    char data[PATH_MAX];
+    if (snprintf(data, sizeof(data), "%s/data", self) < (int)sizeof(data)) {
+        setenv("SPEKTRAFILM_DATA_DIR", data, 1);
+    }
     setenv("SPEKTRAFILM_F32_CLI", bridge, 1);
     setenv("SPEKTRAFILM_BACKEND", "wgpu", 1);
     setenv("SPEKTRAFILM_REQUIRE_GPU", "1", 1);

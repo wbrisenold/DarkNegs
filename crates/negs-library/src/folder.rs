@@ -11,8 +11,9 @@ use std::time::SystemTime;
 
 /// RAW files (`EditorModel.rawExtensions`).
 pub const RAW_EXTENSIONS: [&str; 30] = [
-    "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "ptx", "srw", "x3f", "iiq", "3fr", "ari", "bay", "crw",
-    "dcr", "drf", "erf", "fff", "k25", "kdc", "mef", "mos", "mrw", "rwl",
+    "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "ptx",
+    "srw", "x3f", "iiq", "3fr", "ari", "bay", "crw", "dcr", "drf", "erf", "fff", "k25", "kdc",
+    "mef", "mos", "mrw", "rwl",
 ];
 /// Other photographs Negs develops.
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "tif", "tiff"];
@@ -21,7 +22,8 @@ pub const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "tif", "tiff"];
 pub const CAMERA_PICTURE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "heic", "heif", "hif"];
 
 fn extension(path: &Path) -> String {
-    path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
+    path.extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
 }
 
 /// Whether Negs lists the file as a photograph.
@@ -57,7 +59,9 @@ pub struct PhotoFile {
 impl PhotoFile {
     /// Lists `path`, reading metadata when `metadata` is absent.
     pub fn new(path: PathBuf, metadata: Option<&std::fs::Metadata>) -> PhotoFile {
-        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let metadata = metadata.cloned().or_else(|| std::fs::metadata(&path).ok());
         PhotoFile {
             name,
@@ -100,7 +104,10 @@ fn hidden(name: &str, _metadata: &std::fs::Metadata) -> bool {
 /// # Errors
 ///
 /// Returns an error when `directory` cannot be read.
-#[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether camera JPEGs pair with RAW")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "single flag says whether camera JPEGs pair with RAW"
+)]
 pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
     let mut listing = Listing::default();
     let mut heifs: Vec<PathBuf> = Vec::new();
@@ -110,12 +117,15 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
         let path = directory.join(&name);
         let ext = extension(&path);
         let is_sidecar = ext == sidecar::EXTENSION;
-        let photo = IMAGE_EXTENSIONS.contains(&ext.as_str()) || RAW_EXTENSIONS.contains(&ext.as_str());
+        let photo =
+            IMAGE_EXTENSIONS.contains(&ext.as_str()) || RAW_EXTENSIONS.contains(&ext.as_str());
         let heif = pairing && !photo && CAMERA_PICTURE_EXTENSIONS.contains(&ext.as_str());
         if !(is_sidecar || heif || photo) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else { continue };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
         if !entry.file_type().is_ok_and(|t| t.is_file()) || hidden(&name, &metadata) {
             continue;
         }
@@ -125,13 +135,18 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
         }
         let file = PhotoFile::new(path, Some(&metadata));
         if is_sidecar {
-            let key = file.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let key = file
+                .path
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
             listing.sidecars.insert(key, file);
         } else {
             listing.photos.push(file);
         }
     }
-    listing.photos.sort_by(|a, b| standard_compare(&a.name, &b.name));
+    listing
+        .photos
+        .sort_by(|a, b| standard_compare(&a.name, &b.name));
     if pairing {
         pair(&mut listing, heifs);
     }
@@ -141,7 +156,8 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
 /// The name a RAW and its camera picture share: `img_0412` for both
 /// `IMG_0412.CR3` and `IMG_0412.jpg`.
 fn stem(path: &Path) -> String {
-    path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_lowercase())
+    path.file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().to_lowercase())
 }
 
 /// Takes each RAW's camera picture out of the photographs: the first in
@@ -151,18 +167,36 @@ fn pair(listing: &mut Listing, mut heifs: Vec<PathBuf>) {
     let mut raws: HashMap<String, PathBuf> = HashMap::new();
     for photo in &listing.photos {
         if is_raw(&photo.path) {
-            raws.entry(stem(&photo.path)).or_insert_with(|| photo.path.clone());
+            raws.entry(stem(&photo.path))
+                .or_insert_with(|| photo.path.clone());
         }
     }
     if raws.is_empty() {
         return;
     }
-    heifs.sort_by(|a, b| standard_compare(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy()));
-    let pictures: Vec<PathBuf> = listing.photos.iter().map(|p| p.path.clone()).filter(|p| is_camera_picture(p)).chain(heifs).collect();
+    heifs.sort_by(|a, b| {
+        standard_compare(
+            &a.file_name().unwrap_or_default().to_string_lossy(),
+            &b.file_name().unwrap_or_default().to_string_lossy(),
+        )
+    });
+    let pictures: Vec<PathBuf> = listing
+        .photos
+        .iter()
+        .map(|p| p.path.clone())
+        .filter(|p| is_camera_picture(p))
+        .chain(heifs)
+        .collect();
     let mut taken: Vec<PathBuf> = Vec::new();
     for picture in pictures {
-        let Some(raw) = raws.get(&stem(&picture)) else { continue };
-        let name = picture.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let Some(raw) = raws.get(&stem(&picture)) else {
+            continue;
+        };
+        let name = picture
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if listing.companions.contains_key(raw) || listing.sidecars.contains_key(&name) {
             continue;
         }
@@ -182,7 +216,11 @@ pub fn paired_raw(picture: &Path) -> Option<PathBuf> {
     }
     let listing = listing(picture.parent()?, true).ok()?;
     let name = picture.file_name()?;
-    listing.companions.iter().find(|(_, p)| p.file_name() == Some(name)).map(|(raw, _)| raw.clone())
+    listing
+        .companions
+        .iter()
+        .find(|(_, p)| p.file_name() == Some(name))
+        .map(|(raw, _)| raw.clone())
 }
 
 // MARK: Name order
@@ -256,7 +294,12 @@ fn elements(name: &str) -> Vec<Element> {
             }
             let run: String = chars[start..i].iter().collect();
             let trimmed = run.trim_start_matches('0').to_string();
-            out.push(Element { zeros: run.len() - trimmed.len(), primary: Primary::Number(trimmed.len(), trimmed), accent: 0, upper: false });
+            out.push(Element {
+                zeros: run.len() - trimmed.len(),
+                primary: Primary::Number(trimmed.len(), trimmed),
+                accent: 0,
+                upper: false,
+            });
             continue;
         }
         i += 1;
@@ -266,12 +309,22 @@ fn elements(name: &str) -> Vec<Element> {
             Primary::Punctuation(rank)
         } else if c.is_alphabetic() {
             let (base, accent) = base_letter(c);
-            out.push(Element { primary: Primary::Letter(base), accent, upper: c.is_uppercase(), zeros: 0 });
+            out.push(Element {
+                primary: Primary::Letter(base),
+                accent,
+                upper: c.is_uppercase(),
+                zeros: 0,
+            });
             continue;
         } else {
             Primary::Other(u32::from(c))
         };
-        out.push(Element { primary, accent: 0, upper: false, zeros: 0 });
+        out.push(Element {
+            primary,
+            accent: 0,
+            upper: false,
+            zeros: 0,
+        });
     }
     out
 }
@@ -282,7 +335,10 @@ fn elements(name: &str) -> Vec<Element> {
 /// sort by character.
 pub fn standard_compare(a: &str, b: &str) -> Ordering {
     let (x, y) = (elements(a), elements(b));
-    let primary = x.iter().map(|e| &e.primary).cmp(y.iter().map(|e| &e.primary));
+    let primary = x
+        .iter()
+        .map(|e| &e.primary)
+        .cmp(y.iter().map(|e| &e.primary));
     primary
         .then_with(|| x.iter().map(|e| e.accent).cmp(y.iter().map(|e| e.accent)))
         .then_with(|| x.iter().map(|e| e.upper).cmp(y.iter().map(|e| e.upper)))
@@ -311,7 +367,8 @@ mod tests {
     }
 
     fn folder(tag: &str, names: &[&str]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("negs-library-folder-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("negs-library-folder-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in names {
@@ -322,9 +379,28 @@ mod tests {
 
     #[test]
     fn the_listing_finds_sidecars_but_not_their_temporary_files() {
-        let dir = folder("sidecars", &["b.jpg", "a10.png", "a2.png", "notes.txt", "a2.png.negs", "B.JPG.NEGS", ".a10.png.negs.tmp", "orphan.cr3.negs"]);
+        let dir = folder(
+            "sidecars",
+            &[
+                "b.jpg",
+                "a10.png",
+                "a2.png",
+                "notes.txt",
+                "a2.png.negs",
+                "B.JPG.NEGS",
+                ".a10.png.negs.tmp",
+                "orphan.cr3.negs",
+            ],
+        );
         let found = listing(&dir, true).unwrap();
-        assert_eq!(found.photos.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["a2.png", "a10.png", "b.jpg"]);
+        assert_eq!(
+            found
+                .photos
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a2.png", "a10.png", "b.jpg"]
+        );
         let mut sidecars: Vec<&str> = found.sidecars.keys().map(String::as_str).collect();
         sidecars.sort_unstable();
         assert_eq!(sidecars, ["B.JPG", "a2.png", "orphan.cr3"]);
@@ -336,29 +412,69 @@ mod tests {
     #[test]
     fn camera_jpegs_go_with_their_raws() {
         let names = [
-            "DSCF1.RAF", "DSCF1.JPG", "dscf2.raf", "DSCF2.jpeg", "DSCF3.JPG", "DSCF4.CR3", "DSCF4.HIF", "DSCF5.NEF", "DSCF5.JPG", "DSCF5.JPG.negs", "DSCF6.png",
-            "DSCF6.dng", "DSCF7.heic",
+            "DSCF1.RAF",
+            "DSCF1.JPG",
+            "dscf2.raf",
+            "DSCF2.jpeg",
+            "DSCF3.JPG",
+            "DSCF4.CR3",
+            "DSCF4.HIF",
+            "DSCF5.NEF",
+            "DSCF5.JPG",
+            "DSCF5.JPG.negs",
+            "DSCF6.png",
+            "DSCF6.dng",
+            "DSCF7.heic",
         ];
         let dir = folder("pairs", &names);
         let paired = listing(&dir, true).unwrap();
         assert_eq!(
-            paired.photos.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-            ["DSCF1.RAF", "dscf2.raf", "DSCF3.JPG", "DSCF4.CR3", "DSCF5.JPG", "DSCF5.NEF", "DSCF6.dng", "DSCF6.png"],
+            paired
+                .photos
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "DSCF1.RAF",
+                "dscf2.raf",
+                "DSCF3.JPG",
+                "DSCF4.CR3",
+                "DSCF5.JPG",
+                "DSCF5.NEF",
+                "DSCF6.dng",
+                "DSCF6.png"
+            ],
             "a JPEG without a RAW, a rated one and a PNG stay; HEIF is never a photograph"
         );
         let companions: HashMap<String, String> = paired
             .companions
             .iter()
-            .map(|(raw, picture)| (raw.file_name().unwrap().to_string_lossy().into(), picture.file_name().unwrap().to_string_lossy().into()))
+            .map(|(raw, picture)| {
+                (
+                    raw.file_name().unwrap().to_string_lossy().into(),
+                    picture.file_name().unwrap().to_string_lossy().into(),
+                )
+            })
             .collect();
         assert_eq!(
             companions,
-            HashMap::from([("DSCF1.RAF".into(), "DSCF1.JPG".into()), ("dscf2.raf".into(), "DSCF2.jpeg".into()), ("DSCF4.CR3".into(), "DSCF4.HIF".into())])
+            HashMap::from([
+                ("DSCF1.RAF".into(), "DSCF1.JPG".into()),
+                ("dscf2.raf".into(), "DSCF2.jpeg".into()),
+                ("DSCF4.CR3".into(), "DSCF4.HIF".into())
+            ])
         );
         let separate = listing(&dir, false).unwrap();
-        assert_eq!(separate.photos.len(), 10, "HEIF is not listed when not paired");
+        assert_eq!(
+            separate.photos.len(),
+            10,
+            "HEIF is not listed when not paired"
+        );
         assert!(separate.companions.is_empty());
-        assert_eq!(paired_raw(&dir.join("DSCF1.JPG")), Some(dir.join("DSCF1.RAF")));
+        assert_eq!(
+            paired_raw(&dir.join("DSCF1.JPG")),
+            Some(dir.join("DSCF1.RAF"))
+        );
         assert_eq!(paired_raw(&dir.join("DSCF3.JPG")), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

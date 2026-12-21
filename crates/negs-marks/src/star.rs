@@ -1,4 +1,4 @@
-//! Hand-drawn rating star (round 22, `r22-edge.html`, A; HandStar.swift):
+//! Hand-drawn rating star:
 //! three strokes through the middle, upright one first, each seeded from the
 //! file name and the star's place in the row.
 
@@ -85,7 +85,7 @@ mod tests {
 
     type Star = (&'static str, usize, u32, [(usize, [(f64, f64); 3]); 3]);
 
-    /// From HandStarTests.swift: page script on name + "·star" + index: hash,
+    /// Hash uses name + "·star" + index,
     /// per stroke point count, first point, point a third round, last.
     const FROM_THE_PAGE: &[Star] = &[
         ("DSC_6435.NEF", 0, 3_315_392_284, [

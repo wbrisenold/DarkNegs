@@ -1,5 +1,5 @@
 //! Pencil stroke under a word, and rings (IMPLEMENTATION.md §2.1;
-//! `PencilStroke`, `PencilRing` in Theme.swift).
+//! `PencilStroke` and `PencilRing` geometry.
 
 use crate::{Path, Pt, Rect, Seg, pt};
 
@@ -111,7 +111,7 @@ fn corners(rect: Rect, rx: [f64; 4], ry: [f64; 4]) -> Path {
 mod tests {
     use super::*;
 
-    /// macOS Theme test `testPencilStrokeSpansItsWord`.
+    /// Stroke spans its word.
     #[test]
     fn pencil_spans_its_word() {
         let rect = Rect::new(10.0, 20.0, 80.0, 6.0);

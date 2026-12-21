@@ -1,5 +1,5 @@
 //! Box drawn in grease pencil round a picture (rounds 20 and 21,
-//! `r20-box.html`, B; PickBox.swift): a pick's box, and the grid selection's
+//! `r20-box.html`, B): a pick's box, and grid selection's
 //! second box over it. Each name draws one of three:
 //!
 //! - **Four:** four separate sides, crossing at the corners.
@@ -257,7 +257,7 @@ mod tests {
         strokes: &'static [(usize, [(f64, f64); 3])],
     }
 
-    /// From PickBoxTests.swift: page's `boxPaths` on same names.
+    /// `boxPaths` uses same names.
     const FROM_THE_PAGE: &[Photo] = &[
         Photo { name: "DSC_6435.NEF", size: (264.0, 176.0), outset: 3.0, fit: BoxFit::Loose, weight: 1.0, hash: 2_056_138_581, kind: BoxKind::Four, tilt: -0.59, strokes: &[
             (206, [(-8.41, -0.79), (193.73, -2.11), (-8.74, -0.88)]),

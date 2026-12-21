@@ -593,10 +593,7 @@ mod tests {
             ..ExportSettings::default()
         };
         assert_eq!(settings.hdr_output(), Some(HdrOutput::GainMap));
-        assert_eq!(
-            settings.output_colour_space(),
-            OutputColourSpace::AdobeRgb
-        );
+        assert_eq!(settings.output_colour_space(), OutputColourSpace::AdobeRgb);
 
         settings.format = OutputFormat::Jxl;
         assert_eq!(settings.hdr_output(), Some(HdrOutput::Pq));
@@ -620,7 +617,10 @@ mod tests {
         assert_eq!(presets.len(), 3);
         assert_eq!(presets[0].name, "Square Post");
         assert_eq!(presets[0].settings.resize.unwrap().value, 1080);
-        assert_eq!(presets[1].settings.social_canvas, Some(SocialCanvas::Portrait));
+        assert_eq!(
+            presets[1].settings.social_canvas,
+            Some(SocialCanvas::Portrait)
+        );
         assert_eq!(presets[1].settings.resize.unwrap().value, 1350);
         assert_eq!(presets[2].settings.resize.unwrap().value, 1920);
         assert_eq!(presets[2].settings.format, OutputFormat::Jpeg);
@@ -640,6 +640,9 @@ mod tests {
             let path = std::path::PathBuf::from(format!("photo.{}", format.extension()));
             assert_eq!(OutputFormat::from_path(&path), Some(format));
         }
-        assert_eq!(OutputFormat::from_path(std::path::Path::new("photo.jfif")), None);
+        assert_eq!(
+            OutputFormat::from_path(std::path::Path::new("photo.jfif")),
+            None
+        );
     }
 }

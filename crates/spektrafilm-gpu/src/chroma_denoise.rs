@@ -60,7 +60,12 @@ impl ChromaDenoiseParams {
     /// `amount` 0..100 as the control shows it, `radius_px` the radius at
     /// the render's size. `None` when it does nothing.
     pub fn new(amount: f32, radius_px: f32, luma: [f32; 3]) -> Option<Self> {
-        if amount.is_nan() || amount <= 0.0 || radius_px.is_nan() || radius_px <= 0.0 || !radius_px.is_finite() {
+        if amount.is_nan()
+            || amount <= 0.0
+            || radius_px.is_nan()
+            || radius_px <= 0.0
+            || !radius_px.is_finite()
+        {
             return None;
         }
         let radius_px = radius_px.max(MIN_RADIUS_PX);
@@ -115,26 +120,35 @@ fn block_means(image: &ImageBuf, p: &ChromaDenoiseParams) -> Vec<f32> {
     let (gw, gh) = p.grid(image.width, image.height);
     let (gw, gh) = (gw as usize, gh as usize);
     let mut grid = vec![0.0f32; gw * gh * 3];
-    grid.par_chunks_mut(gw * 3).enumerate().for_each(|(gy, row)| {
-        let (y0, y1) = (gy * k, ((gy + 1) * k).min(h));
-        for gx in 0..gw {
-            let (x0, x1) = (gx * k, ((gx + 1) * k).min(w));
-            let mut sum = [0.0f32; 3];
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let i = (y * w + x) * 3;
-                    let v = log_lcc([to_f32(image.data[i]), to_f32(image.data[i + 1]), to_f32(image.data[i + 2])], p.luma);
-                    for c in 0..3 {
-                        sum[c] += v[c];
+    grid.par_chunks_mut(gw * 3)
+        .enumerate()
+        .for_each(|(gy, row)| {
+            let (y0, y1) = (gy * k, ((gy + 1) * k).min(h));
+            for gx in 0..gw {
+                let (x0, x1) = (gx * k, ((gx + 1) * k).min(w));
+                let mut sum = [0.0f32; 3];
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let i = (y * w + x) * 3;
+                        let v = log_lcc(
+                            [
+                                to_f32(image.data[i]),
+                                to_f32(image.data[i + 1]),
+                                to_f32(image.data[i + 2]),
+                            ],
+                            p.luma,
+                        );
+                        for c in 0..3 {
+                            sum[c] += v[c];
+                        }
                     }
                 }
+                let n = ((y1 - y0) * (x1 - x0)) as f32;
+                for c in 0..3 {
+                    row[gx * 3 + c] = sum[c] / n;
+                }
             }
-            let n = ((y1 - y0) * (x1 - x0)) as f32;
-            for c in 0..3 {
-                row[gx * 3 + c] = sum[c] / n;
-            }
-        }
-    });
+        });
     grid
 }
 
@@ -205,7 +219,8 @@ fn shift_chroma(px: [f32; 3], c: [f32; 2], target: [f32; 2], p: &ChromaDenoisePa
     let db = p.strength * (target[1] - c[1]);
     let dg = -(w[0] * dr + w[2] * db) / w[1];
     let d = [dr, dg, db];
-    let out: [f32; 3] = std::array::from_fn(|i| px[i] + (px[i].max(0.0) + LOG_OFFSET) * (d[i].exp2() - 1.0));
+    let out: [f32; 3] =
+        std::array::from_fn(|i| px[i] + (px[i].max(0.0) + LOG_OFFSET) * (d[i].exp2() - 1.0));
     let y = w[0] * px[0] + w[1] * px[1] + w[2] * px[2];
     let y_out = w[0] * out[0] + w[1] * out[1] + w[2] * out[2];
     if y > 0.0 && y_out > 1e-8 {
@@ -224,46 +239,54 @@ pub fn apply(image: &mut ImageBuf, p: &ChromaDenoiseParams) {
     }
     let (gw, gh) = p.grid(w, h);
     let grid = bilateral(&block_means(image, p), gw as usize, gh as usize, p);
-    image.data.par_chunks_mut(w as usize * 3).enumerate().for_each(|(y, row)| {
-        let (v, cy) = grid_position(y as u32, p.factor);
-        for x in 0..w {
-            let (u, cx) = grid_position(x, p.factor);
-            let i = x as usize * 3;
-            let px = [to_f32(row[i]), to_f32(row[i + 1]), to_f32(row[i + 2])];
-            let [l, cr, cb] = log_lcc(px, p.luma);
-            // Joint bilateral upsampling over the 3 × 3 cells around the
-            // nearest, rows then columns as the shader sums.
-            let (mut sw, mut sr, mut sb) = (0.0f32, 0.0f32, 0.0f32);
-            let (mut fw, mut fr, mut fb) = (0.0f32, 0.0f32, 0.0f32);
-            for gy in cy - 1..=cy + 1 {
-                if gy < 0 || gy >= i64::from(gh) {
-                    continue;
-                }
-                let wy = tent(gy as f32 - v);
-                for gx in cx - 1..=cx + 1 {
-                    if gx < 0 || gx >= i64::from(gw) {
+    image
+        .data
+        .par_chunks_mut(w as usize * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let (v, cy) = grid_position(y as u32, p.factor);
+            for x in 0..w {
+                let (u, cx) = grid_position(x, p.factor);
+                let i = x as usize * 3;
+                let px = [to_f32(row[i]), to_f32(row[i + 1]), to_f32(row[i + 2])];
+                let [l, cr, cb] = log_lcc(px, p.luma);
+                // Joint bilateral upsampling over the 3 × 3 cells around the
+                // nearest, rows then columns as the shader sums.
+                let (mut sw, mut sr, mut sb) = (0.0f32, 0.0f32, 0.0f32);
+                let (mut fw, mut fr, mut fb) = (0.0f32, 0.0f32, 0.0f32);
+                for gy in cy - 1..=cy + 1 {
+                    if gy < 0 || gy >= i64::from(gh) {
                         continue;
                     }
-                    let ws = wy * tent(gx as f32 - u);
-                    let j = (gy as usize * gw as usize + gx as usize) * 3;
-                    let dl = grid[j] - l;
-                    let wt = ws * (-dl * dl * p.upsample_k).exp();
-                    sw += wt;
-                    sr += wt * grid[j + 1];
-                    sb += wt * grid[j + 2];
-                    fw += ws;
-                    fr += ws * grid[j + 1];
-                    fb += ws * grid[j + 2];
+                    let wy = tent(gy as f32 - v);
+                    for gx in cx - 1..=cx + 1 {
+                        if gx < 0 || gx >= i64::from(gw) {
+                            continue;
+                        }
+                        let ws = wy * tent(gx as f32 - u);
+                        let j = (gy as usize * gw as usize + gx as usize) * 3;
+                        let dl = grid[j] - l;
+                        let wt = ws * (-dl * dl * p.upsample_k).exp();
+                        sw += wt;
+                        sr += wt * grid[j + 1];
+                        sb += wt * grid[j + 2];
+                        fw += ws;
+                        fr += ws * grid[j + 1];
+                        fb += ws * grid[j + 2];
+                    }
+                }
+                // Far from all nine cells' luma (a lone speck): spatial weights only.
+                let target = if sw > 1e-20 {
+                    [sr / sw, sb / sw]
+                } else {
+                    [fr / fw, fb / fw]
+                };
+                let out = shift_chroma(px, [cr, cb], target, p);
+                for c in 0..3 {
+                    row[i + c] = from_f32(out[c]);
                 }
             }
-            // Far from all nine cells' luma (a lone speck): spatial weights only.
-            let target = if sw > 1e-20 { [sr / sw, sb / sw] } else { [fr / fw, fb / fw] };
-            let out = shift_chroma(px, [cr, cb], target, p);
-            for c in 0..3 {
-                row[i + c] = from_f32(out[c]);
-            }
-        }
-    });
+        });
 }
 
 #[cfg(test)]
@@ -273,7 +296,9 @@ mod tests {
     const SRGB_Y: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
     fn noise(seed: &mut u64) -> f32 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((*seed >> 40) as f32 / (1u64 << 24) as f32) - 0.5
     }
 
@@ -284,7 +309,13 @@ mod tests {
         let mut image = ImageBuf::new(width, height);
         for y in 0..height {
             for x in 0..width {
-                let base = if edge && x >= width / 2 { [0.08, 0.12, 0.4] } else if edge { [0.4, 0.12, 0.08] } else { [0.18; 3] };
+                let base = if edge && x >= width / 2 {
+                    [0.08, 0.12, 0.4]
+                } else if edge {
+                    [0.4, 0.12, 0.08]
+                } else {
+                    [0.18; 3]
+                };
                 let i = ((y * width + x) * 3) as usize;
                 for (c, b) in base.iter().enumerate() {
                     image.data[i + c] = from_f32(b * (0.25 * noise(&mut seed)).exp2());
@@ -296,7 +327,11 @@ mod tests {
 
     fn pixel(image: &ImageBuf, x: u32, y: u32) -> [f32; 3] {
         let i = ((y * image.width + x) * 3) as usize;
-        [to_f32(image.data[i]), to_f32(image.data[i + 1]), to_f32(image.data[i + 2])]
+        [
+            to_f32(image.data[i]),
+            to_f32(image.data[i + 1]),
+            to_f32(image.data[i + 2]),
+        ]
     }
 
     fn luminance(px: [f32; 3]) -> f32 {
@@ -304,15 +339,20 @@ mod tests {
     }
 
     fn chroma_spread(image: &ImageBuf, x0: u32, x1: u32) -> f32 {
-        let values: Vec<f32> =
-            (0..image.height).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| log_lcc(pixel(image, x, y), SRGB_Y)[1]).collect();
+        let values: Vec<f32> = (0..image.height)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| log_lcc(pixel(image, x, y), SRGB_Y)[1])
+            .collect();
         let mean = values.iter().sum::<f32>() / values.len() as f32;
         (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32).sqrt()
     }
 
     /// Mean red chroma of a column.
     fn column(image: &ImageBuf, x: u32) -> f32 {
-        (0..image.height).map(|y| log_lcc(pixel(image, x, y), SRGB_Y)[1]).sum::<f32>() / image.height as f32
+        (0..image.height)
+            .map(|y| log_lcc(pixel(image, x, y), SRGB_Y)[1])
+            .sum::<f32>()
+            / image.height as f32
     }
 
     #[test]
@@ -325,9 +365,15 @@ mod tests {
     fn keeps_every_pixel_s_luminance_and_removes_the_colour_noise() {
         let before = grainy(96, 64, false);
         let mut after = before.clone();
-        apply(&mut after, &ChromaDenoiseParams::new(100.0, 6.0, SRGB_Y).unwrap());
+        apply(
+            &mut after,
+            &ChromaDenoiseParams::new(100.0, 6.0, SRGB_Y).unwrap(),
+        );
         for (y, x) in (0..64).flat_map(|y| (0..96).map(move |x| (y, x))) {
-            let (a, b) = (luminance(pixel(&before, x, y)), luminance(pixel(&after, x, y)));
+            let (a, b) = (
+                luminance(pixel(&before, x, y)),
+                luminance(pixel(&after, x, y)),
+            );
             assert!((a - b).abs() <= 1e-6 * a.max(1.0), "({x}, {y}): {a} → {b}");
         }
         let (s0, s1) = (chroma_spread(&before, 0, 96), chroma_spread(&after, 0, 96));
@@ -339,10 +385,16 @@ mod tests {
         for (w, h) in [(1, 1), (1, 7), (5, 1), (3, 2), (17, 9)] {
             let mut image = grainy(w, h, false);
             let before = image.clone();
-            apply(&mut image, &ChromaDenoiseParams::new(100.0, 12.0, SRGB_Y).unwrap());
+            apply(
+                &mut image,
+                &ChromaDenoiseParams::new(100.0, 12.0, SRGB_Y).unwrap(),
+            );
             assert!(image.data.iter().all(|v| v.is_finite()), "{w}×{h}");
             for (y, x) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
-                let (a, b) = (luminance(pixel(&before, x, y)), luminance(pixel(&image, x, y)));
+                let (a, b) = (
+                    luminance(pixel(&before, x, y)),
+                    luminance(pixel(&image, x, y)),
+                );
                 assert!((a - b).abs() <= 1e-6, "{w}×{h} ({x}, {y}): {a} → {b}");
             }
         }
@@ -350,8 +402,20 @@ mod tests {
 
     #[test]
     fn black_and_negative_pixels_stay_finite() {
-        let mut image = ImageBuf::from_data(4, 2, [0.0, 0.0, 0.0, -0.01, 0.2, 0.1, 1e-9, 0.0, 0.0, 3.0, 2.5, 0.0, 0.2, 0.2, 0.2, -0.5, -0.5, -0.5, 0.0, 1.0, 0.0, 0.1, 0.1, 0.1].map(from_f32).to_vec());
-        apply(&mut image, &ChromaDenoiseParams::new(100.0, 4.0, SRGB_Y).unwrap());
+        let mut image = ImageBuf::from_data(
+            4,
+            2,
+            [
+                0.0, 0.0, 0.0, -0.01, 0.2, 0.1, 1e-9, 0.0, 0.0, 3.0, 2.5, 0.0, 0.2, 0.2, 0.2, -0.5,
+                -0.5, -0.5, 0.0, 1.0, 0.0, 0.1, 0.1, 0.1,
+            ]
+            .map(from_f32)
+            .to_vec(),
+        );
+        apply(
+            &mut image,
+            &ChromaDenoiseParams::new(100.0, 4.0, SRGB_Y).unwrap(),
+        );
         assert!(image.data.iter().all(|v| v.is_finite()), "{:?}", image.data);
     }
 
@@ -359,9 +423,15 @@ mod tests {
     fn half_strength_removes_about_half() {
         let before = grainy(96, 64, false);
         let mut after = before.clone();
-        apply(&mut after, &ChromaDenoiseParams::new(50.0, 6.0, SRGB_Y).unwrap());
+        apply(
+            &mut after,
+            &ChromaDenoiseParams::new(50.0, 6.0, SRGB_Y).unwrap(),
+        );
         let (s0, s1) = (chroma_spread(&before, 0, 96), chroma_spread(&after, 0, 96));
-        assert!((0.45..0.6).contains(&(s1 / s0)), "chroma spread {s0} → {s1}");
+        assert!(
+            (0.45..0.6).contains(&(s1 / s0)),
+            "chroma spread {s0} → {s1}"
+        );
     }
 
     #[test]
@@ -369,7 +439,10 @@ mod tests {
         // The two sides differ by 0.43 stops of luminance and 2.2 of chroma.
         let before = grainy(128, 64, true);
         let mut after = before.clone();
-        apply(&mut after, &ChromaDenoiseParams::new(100.0, 8.0, SRGB_Y).unwrap());
+        apply(
+            &mut after,
+            &ChromaDenoiseParams::new(100.0, 8.0, SRGB_Y).unwrap(),
+        );
         // A shift of up to 0.4 of the 2.2 stops right at the edge (the pixels
         // there are as close in luma to the other side as to their own),
         // gone 4 px away.
@@ -382,4 +455,3 @@ mod tests {
         assert!(chroma_spread(&after, 8, 48) < 0.15 * chroma_spread(&before, 8, 48));
     }
 }
-

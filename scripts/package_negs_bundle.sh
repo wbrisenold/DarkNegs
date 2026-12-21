@@ -32,7 +32,7 @@ profile=${NEGS_PROFILE_DIR:-${TMPDIR:-/tmp}/negs-bundle-profile}
 mkdir -p "$profile"
 raw=${1:-}
 if [[ -z "$raw" ]]; then raw=$(find "${HOME}/Pictures/PIC Imports" -maxdepth 2 -type f \( -iname '*.cr3' -o -iname '*.cr2' -o -iname '*.nef' -o -iname '*.arw' -o -iname '*.dng' \) -print -quit 2>/dev/null || true); fi
-export NEGS_PROFILE_DIR="$profile" NEGS_ALLOW_MULTIPLE=1 SPEKTRAFILM_ROOT="$root" SPEKTRAFILM_F32_CLI="$root/spektrafilm" SPEKTRAFILM_BACKEND=wgpu SPEKTRAFILM_REQUIRE_GPU=1
+export NEGS_PROFILE_DIR="$profile" NEGS_ALLOW_MULTIPLE=1 NEGS_BUNDLE_ROOT="$root" SPEKTRAFILM_ROOT="$root" SPEKTRAFILM_DATA_DIR="$root/data" SPEKTRAFILM_F32_CLI="$root/spektrafilm" SPEKTRAFILM_BACKEND=wgpu SPEKTRAFILM_REQUIRE_GPU=1
 exec "$root/Negs.bin" ${raw:+"$raw"}
 LAUNCHER
 chmod +x "$out/Negs" "$out/launch-negs.sh" "$out/Negs.bin" "$out/Negs.runtime" "$out/Negs.core" "$out/spektrafilm-native" "$out/spektrafilm-worker" "$out/spektrafilm"

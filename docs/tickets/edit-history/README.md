@@ -1,5 +1,7 @@
 # Edit history tickets
 
+Ticket governance: [`../GOVERNANCE.md`](../GOVERNANCE.md). Correctness wins over compatibility; legacy code and state may be removed or reset.
+
 Spec: [`docs/specs/edit-history.md`](../../specs/edit-history.md). Audit finding:
 F1 in [the competitive audit](../../audits/2026-12-12-competitive-audit.md).
 

@@ -1,4 +1,4 @@
-//! Tile-grid blur analysis, translated from `OpenPhotoCull` `compute_blur`.
+//! Tile-grid blur analysis for Negs culling.
 //!
 //! Each 64 px tile accumulates the Laplacian sum and sum of squares, so the
 //! whole frame and every tile come from one pass. A strong sharp region
@@ -34,7 +34,10 @@ impl ExifIntent {
             (Some(a), Some(f)) if a < 4.0 && f >= 70.0 => true,
             _ => false,
         };
-        let shake_risk = match (parse_shutter_secs(self.shutter_speed.as_deref()), self.focal_length_mm) {
+        let shake_risk = match (
+            parse_shutter_secs(self.shutter_speed.as_deref()),
+            self.focal_length_mm,
+        ) {
             (Some(s), Some(f)) if f > 0.0 => s * f > 1.0,
             _ => false,
         };
@@ -109,8 +112,7 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
     let pixels = gray.as_raw();
     let tiles_x = width.div_ceil(TILE_SIZE);
     let tiles_y = height.div_ceil(TILE_SIZE);
-    let (tile_sum, tile_sum_sq, tile_count) =
-        tile_stats(pixels, width, height, tiles_x, tiles_y);
+    let (tile_sum, tile_sum_sq, tile_count) = tile_stats(pixels, width, height, tiles_x, tiles_y);
 
     let global_count: u64 = tile_count.iter().map(|&c| u64::from(c)).sum();
     if global_count == 0 {
@@ -119,8 +121,8 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
     let global_sum: f64 = tile_sum.iter().sum();
     let global_sum_sq: f64 = tile_sum_sq.iter().sum();
     let global_mean = global_sum / crate::num::u64_f64(global_count);
-    let global_variance = (global_sum_sq / crate::num::u64_f64(global_count))
-        - (global_mean * global_mean);
+    let global_variance =
+        (global_sum_sq / crate::num::u64_f64(global_count)) - (global_mean * global_mean);
 
     let mut tile_vars: Vec<f64> = (0..tile_sum.len())
         .filter(|&i| tile_count[i] >= MIN_TILE_PIXELS)
@@ -291,7 +293,13 @@ mod tests {
     }
 
     fn checker(scale: u32) -> impl Fn(u32, u32) -> u8 {
-        move |x, y| if ((x / scale) ^ (y / scale)) & 1 == 0 { 0 } else { 255 }
+        move |x, y| {
+            if ((x / scale) ^ (y / scale)) & 1 == 0 {
+                0
+            } else {
+                255
+            }
+        }
     }
 
     #[test]
@@ -327,7 +335,11 @@ mod tests {
             "expected a sharp tile, got max={}",
             r.max_tile_variance
         );
-        assert!(!r.is_blurry, "max={}, frac={}", r.max_tile_variance, r.sharp_tile_fraction);
+        assert!(
+            !r.is_blurry,
+            "max={}, frac={}",
+            r.max_tile_variance, r.sharp_tile_fraction
+        );
     }
 
     #[test]

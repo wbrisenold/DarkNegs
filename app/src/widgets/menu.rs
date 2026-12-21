@@ -1,5 +1,5 @@
 //! The drawn menus' dress (L44): the context menus, and off the Mac the
-//! menu bar's menus, set as the Mac's own menus are (SwiftUI's and Win32's
+//! menu bar's menus, set as native menus are
 //! context menus are the system's): 13 pt words in 24 pt rows, 5 pt above
 //! and below, rules 11 pt tall, rounded 10, the hovered row lit in a rounded
 //! band inset 5 from the sides. Drawn in the theme's colours, with no blur.

@@ -1,9 +1,9 @@
 //! The library's commands at the pointer (`windows/src/ui/library.rs`,
-//! `MainMenu.swift`'s Photo menu): the strip's and grid's context menu
+//! photo menu): strip's and grid's context menu
 //! (ratings, flags, copy/paste edits, duplicate, reset, Trash) and the grid
 //! sentence's filter menu and the preset menu, drawn as the Mac's own menus
 //! (`widgets::menu`, L44) with submenus and type to select, and Delete's
-//! question (`Delete.swift`) as SwiftUI's alert card (`alert`, L40).
+//! question as alert card (`alert`, L40).
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,8 @@ use gpui::{
 };
 use negs_app::library_layout::{TILE_STEP, clamp_tile};
 use negs_app::model::LibraryKey;
-use negs_library::browse::Sort;
+use negs_library::browse::{Camera, Sort};
+use negs_library::cull::Filter as CullFilter;
 use negs_library::{EditsFilter, Filter, Flag, FlagFilter, Item, RatingFilter};
 
 use crate::NegsApp;
@@ -29,6 +30,7 @@ pub enum Command {
     Raise,
     Lower,
     Pick,
+    Maybe,
     Reject,
     Unflag,
     CopyEdits,
@@ -44,9 +46,17 @@ pub enum Command {
     FilterFlag(usize),
     FilterEdited,
     FilterUnedited,
+    /// Camera facet index; `usize::MAX` clears.
+    FilterCamera(usize),
+    /// Lens facet index; `usize::MAX` clears.
+    FilterLens(usize),
+    /// Capture-year facet index; `usize::MAX` clears.
+    FilterDate(usize),
+    /// Cull chip index.
+    FilterCull(usize),
     /// "Export 3 Photographs…": the export card (ticket 48).
     Export,
-    Lightroom(negs_app::lightroom::Kind),
+    Lightroom(negs_app::handoff::Kind),
     /// The `index`th entry of the film's or paper's stock menu, with the
     /// tiles off (`stock_entries`); `read_as`: Read as's films.
     Stock {
@@ -72,7 +82,8 @@ pub enum Command {
     LibraryAnalyzeAll,
     LibraryRegroup,
     LibraryRejectBlurry,
-    LibraryPickTopPercent,
+    LibraryPickTop,
+    LibraryPickBestInScene,
     LibraryCullSettings,
     /// The selected photographs' analysis, from the Analyze menu.
     LibraryAnalyzeSelection,
@@ -323,7 +334,7 @@ fn modifier() -> &'static str {
 }
 
 /// Shortcuts at the right: the Windows app's context menu shows them, the
-/// Mac's (SwiftUI's) doesn't.
+/// native menu does not.
 fn hint(text: &str) -> Option<&str> {
     Some(text)
 }
@@ -331,7 +342,7 @@ fn hint(text: &str) -> Option<&str> {
 /// A photograph's context menu (`LibraryContextMenu`), for `targets`: in
 /// the grid Edit Photograph first, then the compare offer; Rating and Flag
 /// as submenus, ticked when all the targets agree; the edits; Export and
-/// Lightroom; Duplicate and Reset Edits; the Trash; Show in Finder.
+/// external-open actions; Duplicate and Reset Edits; Trash; Show in Finder.
 pub fn context_entries(
     app: &NegsApp,
     targets: &[Item],
@@ -398,6 +409,13 @@ pub fn context_entries(
             Command::Pick,
         ),
         entry(
+            "Maybe",
+            hint("M"),
+            can,
+            all(&|s| s.flag == Some(Flag::Maybe)),
+            Command::Maybe,
+        ),
+        entry(
             "Reject",
             hint("X"),
             can,
@@ -436,7 +454,7 @@ pub fn context_entries(
         Command::PastePrevious,
     ));
     out.push(rule());
-    // Ticket 48: the batch card for these, and Lightroom when installed.
+    // Ticket 48: batch card for these, and external-open actions when installed.
     out.push(entry(
         if count > 1 {
             format!("Export {count} Photographs…")
@@ -450,7 +468,7 @@ pub fn context_entries(
     ));
     for kind in model.lightroom_kinds() {
         out.push(entry(
-            negs_app::lightroom::menu_title(kind, count),
+            negs_app::handoff::menu_title(kind, count),
             None,
             model.can_open_in_lightroom(kind),
             false,
@@ -586,10 +604,8 @@ pub fn stock_menu(model: &negs_app::model::Model, paper: bool, read_as: bool) ->
 /// The Filter submenu's items (also the grid sentence's menu).
 pub fn filter_entries(app: &NegsApp) -> Vec<Entry> {
     let model = &app.model;
-    // The mark filter narrows Develop's strip and grid. The Library sheet has
-    // its own search and chips, so the control is not offered there.
-    let on =
-        model.shelf.library.is_some() && model.workspace != negs_app::model::Workspace::Library;
+    let on = model.shelf.library.is_some();
+    let in_library = model.workspace == negs_app::model::Workspace::Library;
     let filter = model.library_filter();
     // Each choice's count: how many photographs it would show now.
     let counts = model
@@ -656,11 +672,90 @@ pub fn filter_entries(app: &NegsApp) -> Vec<Entry> {
         filter.edits == EditsFilter::Unedited,
         Command::FilterUnedited,
     ));
+    if in_library && on {
+        let facets = model.browse.facets();
+        let camera = model.browse.camera_filter();
+        let mut camera_entries = vec![entry(
+            "All Cameras",
+            None,
+            true,
+            camera.is_none(),
+            Command::FilterCamera(usize::MAX),
+        )];
+        for (i, row) in facets.cameras.iter().enumerate() {
+            let checked = match (camera, row.unknown) {
+                (Some(Camera::Unknown), true) => true,
+                (Some(Camera::Named(name)), false) => name == &row.name,
+                _ => false,
+            };
+            camera_entries.push(entry(
+                row.name.clone(),
+                Some(row.count.to_string().as_str()),
+                true,
+                checked,
+                Command::FilterCamera(i),
+            ));
+        }
+        out.push(rule());
+        out.push(sub("Camera", true, camera_entries));
+
+        let lens = model.browse.lens_filter();
+        let mut lens_entries = vec![entry(
+            "All Lenses",
+            None,
+            true,
+            lens.is_none(),
+            Command::FilterLens(usize::MAX),
+        )];
+        for (i, row) in facets.lenses.iter().enumerate() {
+            lens_entries.push(entry(
+                row.name.clone(),
+                Some(row.count.to_string().as_str()),
+                true,
+                lens == Some(row.name.as_str()),
+                Command::FilterLens(i),
+            ));
+        }
+        out.push(sub("Lens", true, lens_entries));
+
+        let date = model.browse.date_filter();
+        let mut date_entries = vec![entry(
+            "All Dates",
+            None,
+            true,
+            date.is_none(),
+            Command::FilterDate(usize::MAX),
+        )];
+        for (i, row) in facets.years.iter().enumerate() {
+            let checked = date.is_some_and(|days| days.start == row.days.start && days.end == row.days.end);
+            date_entries.push(entry(
+                row.year.to_string(),
+                Some(row.count.to_string().as_str()),
+                true,
+                checked,
+                Command::FilterDate(i),
+            ));
+        }
+        out.push(sub("Date", true, date_entries));
+
+        let active = model.browse.review_filters();
+        let mut cull_entries = Vec::new();
+        for (i, chip) in CullFilter::ALL.iter().enumerate() {
+            cull_entries.push(entry(
+                chip.title(),
+                Some(model.browse.count_cull(*chip).to_string().as_str()),
+                true,
+                active.contains(chip),
+                Command::FilterCull(i),
+            ));
+        }
+        out.push(sub("Cull", true, cull_entries));
+    }
     out.push(rule());
     out.push(entry(
         "Clear Filter",
         None,
-        filter.active(),
+        filter.active() || model.browse.has_scope() || model.browse.has_review_filters(),
         false,
         Command::ClearFilter,
     ));
@@ -812,6 +907,25 @@ impl NegsApp {
                 cx.notify();
                 return;
             }
+            Command::LibraryPickTop => {
+                let count = self.model.prefs.library.cull_top_count;
+                self.library.cull_top_count_mode = count.is_some();
+                self.library.cull_top_value = match count {
+                    Some(count) => count as f64,
+                    None => self.model.prefs.library.cull_top_percent.unwrap_or(25.0),
+                };
+                self.library.cull_top_open = true;
+                cx.notify();
+                return;
+            }
+            Command::LibraryPickBestInScene => {
+                if let Some(photo) = self.model.browse.current().map(|photo| photo.item()) {
+                    self.model.cull_pick_best_in_scene(&photo);
+                }
+                self.after_model_update(cx);
+                cx.notify();
+                return;
+            }
             Command::LibraryMosaic(mosaic) => {
                 self.library.mosaic = *mosaic;
                 cx.notify();
@@ -849,6 +963,8 @@ impl NegsApp {
             | Command::LibraryNewFolder
             | Command::LibraryNewAlbum
             | Command::LibraryCullSettings
+            | Command::LibraryPickTop
+            | Command::LibraryPickBestInScene
             | Command::LibraryMosaic(..)
             | Command::LibraryTile(..)
             | Command::LibraryInspector(..)
@@ -889,6 +1005,9 @@ impl NegsApp {
             Command::Pick => {
                 model.library_key(LibraryKey::Pick);
             }
+            Command::Maybe => {
+                model.library_key(LibraryKey::Maybe);
+            }
             Command::Reject => {
                 model.library_key(LibraryKey::Reject);
             }
@@ -916,7 +1035,10 @@ impl NegsApp {
                 self.request_delete(Some(rejected), true, window, cx);
             }
             Command::Advance => model.toggle_advance_after_rating(),
-            Command::ClearFilter => model.set_library_filter(Filter::default()),
+            Command::ClearFilter => {
+                model.set_library_filter(Filter::default());
+                model.browse_mut().clear_metadata_filters();
+            }
             Command::FilterRating(i) => {
                 let mut filter = model.library_filter();
                 filter.rating = Filter::rating_choices()
@@ -938,6 +1060,44 @@ impl NegsApp {
                 });
                 model.set_library_filter(filter);
             }
+            Command::FilterCamera(i) => {
+                let camera = if i == usize::MAX {
+                    None
+                } else {
+                    let facets = model.browse.facets();
+                    facets.cameras.get(i).map(|row| {
+                        if row.unknown {
+                            Camera::Unknown
+                        } else {
+                            Camera::Named(row.name.clone())
+                        }
+                    })
+                };
+                model.browse_mut().set_camera_filter(camera);
+            }
+            Command::FilterLens(i) => {
+                let lens = if i == usize::MAX {
+                    None
+                } else {
+                    let facets = model.browse.facets();
+                    facets.lenses.get(i).map(|row| row.name.clone())
+                };
+                model.browse_mut().set_lens_filter(lens);
+            }
+            Command::FilterDate(i) => {
+                let days = if i == usize::MAX {
+                    None
+                } else {
+                    let facets = model.browse.facets();
+                    facets.years.get(i).map(|row| row.days.clone())
+                };
+                model.browse_mut().set_date_filter(days);
+            }
+            Command::FilterCull(i) => {
+                if let Some(chip) = CullFilter::ALL.get(i) {
+                    model.browse_mut().toggle_review(*chip);
+                }
+            }
             Command::LibraryRescan => {
                 if let Err(reason) = model.library_read() {
                     self.library.report = Some(reason);
@@ -947,7 +1107,6 @@ impl NegsApp {
             Command::LibraryAnalyzeAll => model.cull_analyze(true),
             Command::LibraryRegroup => model.cull_regroup(),
             Command::LibraryRejectBlurry => model.cull_reject_blurry(),
-            Command::LibraryPickTopPercent => model.cull_pick_top_percent(25.0),
             Command::LibraryAnalyzeSelection => model.cull_analyze_selection(),
             Command::LibrarySort(index) => {
                 if let Some(sort) = Sort::ALL.get(index) {

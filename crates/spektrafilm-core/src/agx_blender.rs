@@ -15,7 +15,7 @@
 //! processor; `ocio_reference_v4_5_0.json` and `agx_looks.json` hold the
 //! reference values and the module tests compare against them. The tables are
 //! Blender's data, converted losslessly to the compact format `crate::lut`
-//! parses: see `macos/ThirdPartyLicenses/Blender-AgX-GPL.txt`.
+//! parses: see project license records.
 //!
 //! Pinned data: Blender v4.5.0, `AgX_Base_sRGB.cube` SHA-256
 //! `e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491`,
@@ -24,9 +24,9 @@
 
 use rayon::prelude::*;
 use spektrafilm_math::{
-    colorspace::{icc_rgb_to_rgb, RgbColourspace},
+    colorspace::{RgbColourspace, icc_rgb_to_rgb},
     image::ImageBuf,
-    precision::{from_f64, Scalar},
+    precision::{Scalar, from_f64},
 };
 use std::sync::OnceLock;
 

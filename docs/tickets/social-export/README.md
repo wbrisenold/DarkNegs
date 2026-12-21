@@ -1,5 +1,7 @@
 # Social export tickets
 
+Ticket governance: [`../GOVERNANCE.md`](../GOVERNANCE.md). Correctness wins over compatibility; legacy code and state may be removed or reset.
+
 > Shell note: the Photos/Carousel switch and the Carousel library/editor are
 > replaced by the [linear export flow](../../specs/linear-export-flow.md)
 > (ADR-0005). Treat the screen steps in 02, 03, 06, 07 and 14 as superseded.

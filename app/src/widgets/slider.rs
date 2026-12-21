@@ -10,7 +10,7 @@
 //!   modified, solid `paper` when dragging, `1.2×` scale on hover/drag).
 //! - Right: `50 px` Newsreader `14.5 pt` value (`400 dim`, `paper` on hover,
 //!   `700 paper` + `PencilStroke`/Light Table highlighter when modified; click
-//!   switches to a borderless ruled serif editor) aligned flush with `☒` and
+//!   switches to borderless ruled serif input) aligned flush with `☒` and
 //!   choices.
 //! - Gutter: `↺` tucked neatly into the right gutter (`right: 3..21 px`) when
 //!   modified and not typing.

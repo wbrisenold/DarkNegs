@@ -1,4 +1,4 @@
-//! Crop and straighten (`Crop.swift`; ported from `windows/src/ui/canvas.rs`
+//! Crop and straighten view.
 //! crop mode and the Windows crop panel in `inspector.rs`).
 //!
 //! While cropping the canvas shows the whole developed photograph, turned
@@ -716,7 +716,7 @@ pub(crate) fn hint(
         .pb(px(7.0))
         .font(font)
         .text_size(px(size))
-        // Measured on SwiftUI: 13.3 apart (`lineSpacing(13 * 0.25 - 3)`).
+        // Keep crop labels 13.3 apart.
         .line_height(px(13.5))
         .text_color(if warning { theme.warn } else { theme.dim })
         .child(text.into())

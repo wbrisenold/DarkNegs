@@ -170,7 +170,10 @@ impl DirCouplersModel {
 /// `density_cmy` contributes inhibitor to other layers through the couplers
 /// matrix after donor saturation. Inhibitor diffuses spatially (Gaussian plus
 /// exponential tail), then receiver saturation applies.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn compute_exposure_correction(
     log_raw: ImageBuf,
     density_cmy: ImageBuf,
@@ -261,7 +264,10 @@ pub fn compute_exposure_correction(
 ///
 /// Port of Python `apply_density_correction_dir_couplers`. `log_exposure` and
 /// `density_curves` (normalized) are the f64 profile tables.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn apply_density_correction(
     density_cmy: ImageBuf,
     log_raw: ImageBuf,

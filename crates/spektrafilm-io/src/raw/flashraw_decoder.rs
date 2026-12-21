@@ -5,11 +5,10 @@
 //! so the film model still sees sensor noise. Its lens handling is opcode-based
 //! (shading), never geometric, so lens corrections are reported unsupported.
 //!
-//! `FlashRaw` has no reduced read: the whole frame is read, then turned and
-//! shrunk to the requested long side here. A reduced read asks for its 2x2
-//! binning, which decodes no slower than the full frame and yields the half
-//! resolution an editor preview shows.
-
+//! `FlashRaw` reads the full frame and uses HalfSize demosaic when requested
+//! (scale <= 0.5 or limit*2 <= long side), then resizes if needed. A reduced
+//! read asks for 2x2 binning, which decodes no slower than full frame and
+//! yields half resolution for editor previews.
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -19,6 +18,9 @@ use flashraw::{
 use spektrafilm_math::image::ImageBuf;
 
 use super::{RawDecodeOptions, RawDecoder, RawImage};
+
+/// Linear reference white used for highlight-range diagnostics.
+const HIGHLIGHT_RANGE_CEILING: f32 = 1.0;
 use crate::RawWhiteBalanceMode;
 
 pub struct FlashRawDecoder;
@@ -53,11 +55,10 @@ fn develop(
     options.white_balance.validate()?;
     let mut decode = DecodeOptions::new(OutputFormat::LinearRgbF32);
     decode.white_balance = match options.white_balance.mode {
-        // Camera presets read the camera's own balance: FlashRaw has no
-        // darktable preset tables.
-        RawWhiteBalanceMode::AsShot | RawWhiteBalanceMode::CameraPreset => {
-            WhiteBalanceMode::AsShot
-        }
+        // Camera presets read the camera's own balance. FlashRaw has no
+        // darktable preset tables and does not expose camera-specific
+        // multipliers, so we use AsShot and cannot return exact camera gains.
+        RawWhiteBalanceMode::AsShot | RawWhiteBalanceMode::CameraPreset => WhiteBalanceMode::AsShot,
         _ => WhiteBalanceMode::Daylight,
     };
     decode.color_space = ColorSpace::Srgb;
@@ -79,9 +80,9 @@ fn develop(
     decode.noise_reduction = NoiseReduction::Off;
     decode.luma_noise_reduction = 0.0;
     decode.chroma_noise_reduction = 0.0;
-    // Zhang & Brainard highlight reconstruction runs on the linear RGB below,
-    // so FlashRaw only clips each channel at its ceiling here.
-    decode.highlights = Highlights::Clip;
+    // Keep FlashRaw highlight reconstruction in linear decode path. This
+    // preserves decoder-native recovery before RGB values reach film stages.
+    decode.highlights = Highlights::Reconstruct;
     decode.crop = true;
     let frame = raw
         .decode(decode)
@@ -98,9 +99,12 @@ fn develop(
     if !pixels.iter().all(|v| v.is_finite()) {
         bail!("FlashRaw returned non-finite RGB values");
     }
+    let highlight_range_pixels = pixels
+        .chunks_exact(3)
+        .filter(|pixel| pixel.iter().any(|value| *value >= HIGHLIGHT_RANGE_CEILING))
+        .count();
     let mut rgb = pixels.to_vec();
     crate::white_balance::finish_rgb(&mut rgb, options.white_balance, false)?;
-    crate::highlight::reconstruct_rgb(width as usize, height as usize, &mut rgb, [1.0, 1.0, 1.0]);
     #[cfg(not(feature = "precision-f64"))]
     let data: Vec<spektrafilm_math::precision::Scalar> = rgb;
     #[cfg(feature = "precision-f64")]
@@ -130,7 +134,8 @@ fn develop(
     } else {
         (image.width, image.height)
     };
-    // FlashRaw has no reduced read: shrink the whole develop here.
+    // FlashRaw reads the full frame; shrink the whole develop here when the
+    // requested long side is smaller than the photograph.
     let long = full.0.max(full.1);
     let requested = if options.max_long_side > 0 {
         long.min(options.max_long_side)
@@ -164,6 +169,9 @@ fn develop(
     Ok((
         RawImage {
             image,
+            native_highlight_reconstruction: true,
+            highlight_range_pixels,
+            // FlashRaw does not expose camera-specific WB multipliers.
             as_shot_white_balance: None,
             reduced_from,
             lens_correction_supported: false,
@@ -212,9 +220,8 @@ pub fn preview_jpeg(path: &Path, max_long_side: u32) -> Option<PreviewJpeg> {
         .max_by_key(|p| (u64::from(p.width) * u64::from(p.height), p.length))?;
     let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
     let shape = ratio(largest.width, largest.height);
-    let shaped = |p: &&flashraw::PreviewInfo| {
-        ((ratio(p.width, p.height) - shape) / shape).abs() <= 0.015
-    };
+    let shaped =
+        |p: &&flashraw::PreviewInfo| ((ratio(p.width, p.height) - shape) / shape).abs() <= 0.015;
     let chosen = previews
         .iter()
         .filter(shaped)
@@ -262,7 +269,12 @@ pub fn preview_shape(path: &Path) -> Option<(u16, f64)> {
     else {
         return preview_shape_uncached(path);
     };
-    if let Some(shape) = shape_cache().lock().expect("lock poisoned").get(&key).copied() {
+    if let Some(shape) = shape_cache()
+        .lock()
+        .expect("lock poisoned")
+        .get(&key)
+        .copied()
+    {
         return shape;
     }
     let shape = preview_shape_uncached(path);
@@ -375,7 +387,7 @@ mod tests {
     use super::half_size_read;
 
     #[test]
-    fn a_preview_at_or_below_half_asks_for_binning() {
+    fn half_size_read_requests_half_size_demosaic_when_scale_or_limit_is_half_or_less() {
         assert!(half_size_read(6000, 0.27, 0));
         assert!(half_size_read(6000, 0.5, 0));
         assert!(half_size_read(6000, 1.0, 1080));

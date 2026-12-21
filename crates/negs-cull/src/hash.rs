@@ -1,4 +1,4 @@
-//! dHash for duplicate detection, exactly `OpenPhotoCull`'s hasher:
+//! dHash for duplicate detection, using Negs culling hash rules:
 //! `image_hasher` `DoubleGradient`, 16×16.
 
 use image::DynamicImage;
@@ -52,7 +52,11 @@ mod tests {
         let mut img = RgbImage::new(size, size);
         for y in 0..size {
             for x in 0..size {
-                let value = if ((x / scale) ^ (y / scale)) & 1 == 0 { 0 } else { 255 };
+                let value = if ((x / scale) ^ (y / scale)) & 1 == 0 {
+                    0
+                } else {
+                    255
+                };
                 img.put_pixel(x, y, image::Rgb([value, value, value]));
             }
         }

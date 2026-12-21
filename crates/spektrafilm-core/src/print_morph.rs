@@ -315,7 +315,10 @@ pub fn morph_density_curves(
 /// morph. The total is the in-order sum of the layers, which is also how
 /// upstream's `apply_print_curves_morph` accumulates it, so both agree
 /// bit for bit.
-#[expect(clippy::type_complexity, reason = "public plan type matches the engine stage signature")]
+#[expect(
+    clippy::type_complexity,
+    reason = "public plan type matches the engine stage signature"
+)]
 pub fn morph_density_curves_with_layers(
     log_exposure: &[f64],
     model: &DensityCurvesModel,

@@ -174,6 +174,7 @@ pub struct Stats {
     pub analyzed: usize,
     pub missing: usize,
     pub picks: usize,
+    pub maybe: usize,
     pub rejects: usize,
     pub unflagged: usize,
     pub unrated: usize,
@@ -213,7 +214,7 @@ impl Stats {
         let in_range = photos.iter().filter(|photo| filter.is_none_or(|filter| photo.day().is_some_and(|day| filter.contains(day))));
 
         let (mut total, mut analyzed, mut missing) = (0usize, 0usize, 0usize);
-        let (mut picks, mut rejects, mut unflagged) = (0usize, 0usize, 0usize);
+        let (mut picks, mut maybe, mut rejects, mut unflagged) = (0usize, 0usize, 0usize, 0usize);
         let (mut unrated, mut five_star, mut lens_missing) = (0usize, 0usize, 0usize);
         let mut bytes = 0u64;
         let mut folder_totals: Vec<(String, usize, u64)> = Vec::new();
@@ -234,6 +235,7 @@ impl Stats {
             five_star += usize::from(photo.rating == 5);
             match photo.flag {
                 Some(Flag::Pick) => picks += 1,
+                Some(Flag::Maybe) => maybe += 1,
                 Some(Flag::Reject) => rejects += 1,
                 None => unflagged += 1,
             }
@@ -306,6 +308,7 @@ impl Stats {
             analyzed,
             missing,
             picks,
+            maybe,
             rejects,
             unflagged,
             unrated,

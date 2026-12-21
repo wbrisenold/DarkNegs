@@ -67,11 +67,23 @@ impl Selection {
     /// selected one to its right becomes current, or the nearest to its
     /// left. The only one selected stays.
     pub fn toggle(&mut self, item: &Item, order: Option<&[Item]>) {
-        let Some(current) = self.current.clone() else { return self.select(item) };
+        let Some(current) = self.current.clone() else {
+            return self.select(item);
+        };
         if *item == current {
             let Some(order) = order else { return };
-            let Some(index) = order.iter().position(|i| *i == current) else { return };
-            let next = order[index + 1..].iter().find(|i| self.selected.contains(*i)).or_else(|| order[..index].iter().rev().find(|i| self.selected.contains(*i)));
+            let Some(index) = order.iter().position(|i| *i == current) else {
+                return;
+            };
+            let next = order[index + 1..]
+                .iter()
+                .find(|i| self.selected.contains(*i))
+                .or_else(|| {
+                    order[..index]
+                        .iter()
+                        .rev()
+                        .find(|i| self.selected.contains(*i))
+                });
             let Some(next) = next.cloned() else { return };
             self.selected.remove(&current);
             self.current = Some(next.clone());
@@ -91,9 +103,17 @@ impl Selection {
     /// Shift-click or Shift-arrow: the items from the anchor to `item`, in
     /// `order`, added to the selection as it was when the anchor was set.
     pub fn extend_to(&mut self, item: &Item, order: &[Item]) {
-        let Some(current) = self.current.clone() else { return self.select(item) };
-        let start = self.anchor.as_ref().and_then(|a| order.iter().position(|i| i == a)).or_else(|| order.iter().position(|i| *i == current));
-        let (Some(start), Some(end)) = (start, order.iter().position(|i| i == item)) else { return };
+        let Some(current) = self.current.clone() else {
+            return self.select(item);
+        };
+        let start = self
+            .anchor
+            .as_ref()
+            .and_then(|a| order.iter().position(|i| i == a))
+            .or_else(|| order.iter().position(|i| *i == current));
+        let (Some(start), Some(end)) = (start, order.iter().position(|i| i == item)) else {
+            return;
+        };
         let mut selected = self.base.clone();
         selected.extend(order[start.min(end)..=start.max(end)].iter().cloned());
         selected.insert(current);
@@ -103,16 +123,24 @@ impl Selection {
 
     /// Shift-arrow: moves the range's end `offset` places on in `order`.
     pub fn extend_by(&mut self, offset: isize, order: &[Item]) {
-        let from = self.lead.as_ref().or(self.current.as_ref()).and_then(|f| order.iter().position(|i| i == f));
+        let from = self
+            .lead
+            .as_ref()
+            .or(self.current.as_ref())
+            .and_then(|f| order.iter().position(|i| i == f));
         let Some(from) = from else { return };
-        let to = from.saturating_add_signed(offset).min(order.len().saturating_sub(1));
+        let to = from
+            .saturating_add_signed(offset)
+            .min(order.len().saturating_sub(1));
         let target = order[to].clone();
         self.extend_to(&target, order);
     }
 
     /// Ctrl+A: everything shown.
     pub fn select_all(&mut self, shown: &[Item]) {
-        let Some(current) = self.current.clone() else { return };
+        let Some(current) = self.current.clone() else {
+            return;
+        };
         self.selected = shown.iter().cloned().collect();
         self.selected.insert(current.clone());
         self.anchor = Some(current.clone());
@@ -138,7 +166,9 @@ impl Selection {
 
     /// Rubber band: `base` and the items inside the band.
     pub fn band(&mut self, items: &[Item], base: &HashSet<Item>) {
-        let Some(current) = self.current.clone() else { return };
+        let Some(current) = self.current.clone() else {
+            return;
+        };
         let mut selected = base.clone();
         selected.extend(items.iter().cloned());
         selected.insert(current.clone());
@@ -150,15 +180,28 @@ impl Selection {
     /// Keeps only the items in `shown`, such as after the filter changed.
     pub fn prune(&mut self, shown: &HashSet<Item>) {
         let current = self.current.clone();
-        let pruned: HashSet<Item> = self.selected.iter().filter(|i| shown.contains(*i) || Some(*i) == current.as_ref()).cloned().collect();
+        let pruned: HashSet<Item> = self
+            .selected
+            .iter()
+            .filter(|i| shown.contains(*i) || Some(*i) == current.as_ref())
+            .cloned()
+            .collect();
         if pruned != self.selected {
             self.base = self.base.intersection(&pruned).cloned().collect();
             self.selected = pruned;
         }
-        if self.anchor.as_ref().is_some_and(|a| !self.selected.contains(a)) {
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|a| !self.selected.contains(a))
+        {
             self.anchor.clone_from(&current);
         }
-        if self.lead.as_ref().is_some_and(|l| !self.selected.contains(l)) {
+        if self
+            .lead
+            .as_ref()
+            .is_some_and(|l| !self.selected.contains(l))
+        {
             self.lead = current;
         }
     }
@@ -183,16 +226,30 @@ impl Selection {
 
     /// The selected items in `order`.
     pub fn ordered(&self, order: &[Item]) -> Vec<Item> {
-        order.iter().filter(|i| self.selected.contains(*i)).cloned().collect()
+        order
+            .iter()
+            .filter(|i| self.selected.contains(*i))
+            .cloned()
+            .collect()
     }
 }
 
 /// The first item after `item` in `order` that isn't `gone`, or else the
 /// last one before it (`EditorModel.next`): what becomes current when
 /// `item` leaves the strip.
-pub fn next_after<S: std::hash::BuildHasher>(item: &Item, order: &[Item], gone: &HashSet<Item, S>) -> Option<Item> {
-    let Some(index) = order.iter().position(|i| i == item) else { return order.iter().find(|i| !gone.contains(*i)).cloned() };
-    order[index..].iter().find(|i| !gone.contains(*i)).or_else(|| order[..index].iter().rev().find(|i| !gone.contains(*i))).cloned()
+pub fn next_after<S: std::hash::BuildHasher>(
+    item: &Item,
+    order: &[Item],
+    gone: &HashSet<Item, S>,
+) -> Option<Item> {
+    let Some(index) = order.iter().position(|i| i == item) else {
+        return order.iter().find(|i| !gone.contains(*i)).cloned();
+    };
+    order[index..]
+        .iter()
+        .find(|i| !gone.contains(*i))
+        .or_else(|| order[..index].iter().rev().find(|i| !gone.contains(*i)))
+        .cloned()
 }
 
 #[cfg(test)]
@@ -211,7 +268,11 @@ mod tests {
         s.toggle(&order[3], Some(&order));
         assert_eq!(s.ordered(&order), items(&["b", "d"]));
         s.extend_to(&order[4], &order);
-        assert_eq!(s.ordered(&order), items(&["b", "d", "e"]), "from the anchor, added to the base");
+        assert_eq!(
+            s.ordered(&order),
+            items(&["b", "d", "e"]),
+            "from the anchor, added to the base"
+        );
         s.extend_by(-2, &order);
         assert_eq!(s.ordered(&order), items(&["b", "c", "d"]));
         // Ctrl-clicking the current one hands current on, to the right first.
@@ -221,11 +282,19 @@ mod tests {
         s.select_all(&order);
         assert_eq!(s.selected().len(), 5);
         s.toggle_all(&order);
-        assert_eq!(s.ordered(&order), items(&["c"]), "toggle clears visible selection but keeps current");
+        assert_eq!(
+            s.ordered(&order),
+            items(&["c"]),
+            "toggle clears visible selection but keeps current"
+        );
         s.toggle_all(&order);
         assert_eq!(s.selected().len(), 5);
         s.prune(&items(&["a", "b"]).into_iter().collect());
-        assert_eq!(s.ordered(&order), items(&["a", "b", "c"]), "the current one stays");
+        assert_eq!(
+            s.ordered(&order),
+            items(&["a", "b", "c"]),
+            "the current one stays"
+        );
         s.deselect_all();
         assert_eq!(s.ordered(&order), items(&["c"]));
     }

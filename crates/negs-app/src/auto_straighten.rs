@@ -1,6 +1,5 @@
-//! Auto straighten from straight lines (`AutoStraighten.swift`): the portable
-//! edge vote. Mac asks Vision for a horizon first and falls back to the vote;
-//! Linux has no Vision, so it always votes. That deviation is deliberate.
+//! Auto straighten from straight lines: portable edge vote.
+//! Current path always votes.
 //!
 //! Each candidate angle projects near-axis edge energy onto the axis. The
 //! edges of one line stack into one bin, so straight structure shows a sharp

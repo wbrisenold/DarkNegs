@@ -134,20 +134,17 @@ pub fn pad_target(current_w: u32, current_h: u32, pad: &PadOptions) -> Option<(u
         return None;
     }
     let (width, height) = if current > target {
-        (
-            current_w,
-            (f64::from(current_w) / target).round() as u32,
-        )
+        (current_w, (f64::from(current_w) / target).round() as u32)
     } else {
-        (
-            (f64::from(current_h) * target).round() as u32,
-            current_h,
-        )
+        ((f64::from(current_h) * target).round() as u32, current_h)
     };
     // A pad only ever extends the canvas.
     let width = width.max(current_w);
     let height = height.max(current_h);
-    if width > MAX_DIMENSION || height > MAX_DIMENSION || (width == current_w && height == current_h) {
+    if width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || (width == current_w && height == current_h)
+    {
         return None;
     }
     Some((width, height))
@@ -189,8 +186,8 @@ fn social_geometry(
         .max(0.0) as u32;
     let inner_w = canvas_w.saturating_sub(margin.saturating_mul(2)).max(1);
     let inner_h = canvas_h.saturating_sub(margin.saturating_mul(2)).max(1);
-    let scale = (f64::from(inner_w) / f64::from(source_w))
-        .min(f64::from(inner_h) / f64::from(source_h));
+    let scale =
+        (f64::from(inner_w) / f64::from(source_w)).min(f64::from(inner_h) / f64::from(source_h));
     let photo_w = ((f64::from(source_w) * scale).round() as u32).clamp(1, inner_w);
     let photo_h = ((f64::from(source_h) * scale).round() as u32).clamp(1, inner_h);
     ExportGeometry {
@@ -251,9 +248,11 @@ pub fn compute_export_geometry(
         .clamp(1, final_w);
     let photo_h = ((f64::from(source_h) * f64::from(final_h) / f64::from(canvas_h)).round() as u32)
         .clamp(1, final_h);
-    let border_x = ((f64::from(border.0) * f64::from(final_w) / f64::from(canvas_w)).round() as u32)
+    let border_x = ((f64::from(border.0) * f64::from(final_w) / f64::from(canvas_w)).round()
+        as u32)
         .min(final_w.saturating_sub(photo_w) / 2);
-    let border_y = ((f64::from(border.1) * f64::from(final_h) / f64::from(canvas_h)).round() as u32)
+    let border_y = ((f64::from(border.1) * f64::from(final_h) / f64::from(canvas_h)).round()
+        as u32)
         .min(final_h.saturating_sub(photo_h) / 2);
 
     if final_w == source_w && final_h == source_h && border_x == 0 && border_y == 0 {
@@ -400,7 +399,10 @@ mod tests {
             }),
             ..ExportSettings::default()
         };
-        assert_eq!(compute_export_output_size(1000, 800, &settings), (4096, 3277));
+        assert_eq!(
+            compute_export_output_size(1000, 800, &settings),
+            (4096, 3277)
+        );
     }
 
     #[test]
@@ -444,7 +446,10 @@ mod tests {
         let geometry = compute_export_geometry(4000, 3000, &settings).unwrap();
         let photo_aspect = f64::from(geometry.photo_w) / f64::from(geometry.photo_h);
         let source_aspect = 4000.0 / 3000.0;
-        assert!((photo_aspect - source_aspect).abs() < 0.002, "{photo_aspect}");
+        assert!(
+            (photo_aspect - source_aspect).abs() < 0.002,
+            "{photo_aspect}"
+        );
     }
 
     #[test]

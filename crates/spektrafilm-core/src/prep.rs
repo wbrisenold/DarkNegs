@@ -37,7 +37,7 @@ pub struct PrepParams {
     pub color_boost: f32,
     pub saturation: f32,
     pub midtone_detail: f32,
-    /// Darktable-style shadow/highlight colour-board points as [hue degrees, strength percent].
+    /// Shadow/highlight colour-board points as [hue degrees, strength percent].
     pub color_correction_shadows: [f32; 2],
     pub color_correction_highlights: [f32; 2],
     /// Global chroma offset wheel as [hue degrees, strength percent].
@@ -587,15 +587,21 @@ impl TiledPrep {
         let from709 = icc_rgb_to_rgb(&SRGB, space);
         let same_space = space.name == SRGB.name;
         let cctf = space.cctf;
-        let decode = runtime.io.input_cctf_decoding && cctf != spektrafilm_math::colorspace::Cctf::Linear;
+        let decode =
+            runtime.io.input_cctf_decoding && cctf != spektrafilm_math::colorspace::Cctf::Linear;
         let ae_scale = (autoexposure_ev != 0.0).then(|| from_f64(autoexposure_ev.exp2()));
         let exp_comp = from_f32(f64::from(runtime.camera.exposure_compensation_ev).exp2() as f32);
-        let prep_gain = (params.exposure_ev != 0.0).then(|| from_f64(f64::from(params.exposure_ev).exp2()));
+        let prep_gain =
+            (params.exposure_ev != 0.0).then(|| from_f64(f64::from(params.exposure_ev).exp2()));
 
         let linear_of = |p: &[spektrafilm_math::precision::Scalar]| -> Result<[f64; 3], String> {
             let mut rgb = [0.0f64; 3];
             for c in 0..3 {
-                let mut v = if decode { from_f64(cctf.decode(to_f64(p[c]))) } else { p[c] };
+                let mut v = if decode {
+                    from_f64(cctf.decode(to_f64(p[c])))
+                } else {
+                    p[c]
+                };
                 if let Some(s) = ae_scale {
                     v *= s;
                 }
@@ -612,7 +618,11 @@ impl TiledPrep {
         };
         let luma_of = |p: &[spektrafilm_math::precision::Scalar]| -> Result<f32, String> {
             let rgb = linear_of(p)?;
-            let rgb = if same_space { rgb } else { mat3_vec_f64(&to709, rgb) };
+            let rgb = if same_space {
+                rgb
+            } else {
+                mat3_vec_f64(&to709, rgb)
+            };
             Ok(luma(rgb.map(|v| encode709(v as f32))))
         };
 
@@ -625,8 +635,8 @@ impl TiledPrep {
             let sy1 = (sy0 + STRIP_SMALL_ROWS).min(lh);
             let src_y0 = ys[sy0].lo;
             let src_y1 = ys[sy1 - 1].hi + 1;
-            let band = fill_band(src_y0 as u32, (src_y1 - src_y0) as u32)
-                .map_err(|e| e.to_string())?;
+            let band =
+                fill_band(src_y0 as u32, (src_y1 - src_y0) as u32).map_err(|e| e.to_string())?;
             let bw = band.width as usize;
             let band_luma: Vec<f32> = band
                 .data
@@ -675,14 +685,20 @@ impl TiledPrep {
     /// Apply input CCTF decoding, camera/auto exposure, and Prep in place on
     /// a tile whose top-left pixel is at `(origin_x, origin_y)` in the full
     /// photograph. Matches `stages::filming::prepare_input_from` bit for bit.
-    pub fn apply_tile(&self, tile: &mut ImageBuf, origin_x: u32, origin_y: u32) -> Result<(), String> {
+    pub fn apply_tile(
+        &self,
+        tile: &mut ImageBuf,
+        origin_x: u32,
+        origin_y: u32,
+    ) -> Result<(), String> {
         let tw = tile.width as usize;
         let space = RgbColourspace::input(&self.input_color_space);
         let cctf = space.cctf;
         let decode = self.input_cctf_decoding && cctf != spektrafilm_math::colorspace::Cctf::Linear;
         let ae_scale = (self.autoexposure_ev != 0.0).then(|| from_f64(self.autoexposure_ev.exp2()));
         let exp_comp = from_f32(f64::from(self.exposure_compensation_ev).exp2() as f32);
-        let prep_gain = (self.params.exposure_ev != 0.0).then(|| from_f64(f64::from(self.params.exposure_ev).exp2()));
+        let prep_gain = (self.params.exposure_ev != 0.0)
+            .then(|| from_f64(f64::from(self.params.exposure_ev).exp2()));
         let ox = origin_x as usize;
         let oy = origin_y as usize;
         let finite = tile
@@ -696,7 +712,11 @@ impl TiledPrep {
                     for (lx, p) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                         let mut rgb = [0.0f64; 3];
                         for c in 0..3 {
-                            let mut v = if decode { from_f64(cctf.decode(to_f64(p[c]))) } else { p[c] };
+                            let mut v = if decode {
+                                from_f64(cctf.decode(to_f64(p[c])))
+                            } else {
+                                p[c]
+                            };
                             if let Some(s) = ae_scale {
                                 v *= s;
                             }
@@ -709,10 +729,15 @@ impl TiledPrep {
                             }
                             rgb[c] = to_f64(v);
                         }
-                        let enc = (if self.same_space { rgb } else { mat3_vec_f64(&self.to709, rgb) })
-                            .map(|v| encode709(v as f32));
+                        let enc = (if self.same_space {
+                            rgb
+                        } else {
+                            mat3_vec_f64(&self.to709, rgb)
+                        })
+                        .map(|v| encode709(v as f32));
                         let base = self.base.eval(ox + lx, gy, luma(enc));
-                        let out = core(enc, base, self.s, &self.lut, self.affine, self.contrast).map(decode709);
+                        let out = core(enc, base, self.s, &self.lut, self.affine, self.contrast)
+                            .map(decode709);
                         let result = if self.same_space {
                             out.map(from_f32)
                         } else {
@@ -860,7 +885,8 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let r = ((x as f32 / w as f32) * 0.9 + 0.05) * (1.0 + 0.2 * (y as f32 / h as f32));
-                let g = ((y as f32 / h as f32) * 0.8 + 0.1) * (1.0 + 0.1 * ((x ^ y) % 7) as f32 / 7.0);
+                let g =
+                    ((y as f32 / h as f32) * 0.8 + 0.1) * (1.0 + 0.1 * ((x ^ y) % 7) as f32 / 7.0);
                 let b = ((x + y) as f32 / (w + h) as f32) * 0.7 + 0.05;
                 data.extend_from_slice(&[from_f32(r), from_f32(g), from_f32(b)]);
             }
@@ -882,12 +908,19 @@ mod tests {
             ..PrepParams::default()
         };
         let ae_ev = -0.25;
-        let expected = crate::stages::filming::prepare_input_from(&source, &runtime, ae_ev).unwrap();
-        let tiled = TiledPrep::build(w, h, &runtime, ae_ev, |y0, bh| -> Result<ImageBuf, String> {
-            let start = y0 as usize * w as usize * 3;
-            let end = (y0 + bh) as usize * w as usize * 3;
-            Ok(ImageBuf::from_data(w, bh, source.data[start..end].to_vec()))
-        })
+        let expected =
+            crate::stages::filming::prepare_input_from(&source, &runtime, ae_ev).unwrap();
+        let tiled = TiledPrep::build(
+            w,
+            h,
+            &runtime,
+            ae_ev,
+            |y0, bh| -> Result<ImageBuf, String> {
+                let start = y0 as usize * w as usize * 3;
+                let end = (y0 + bh) as usize * w as usize * 3;
+                Ok(ImageBuf::from_data(w, bh, source.data[start..end].to_vec()))
+            },
+        )
         .unwrap();
 
         let (tw, th) = (130u32, 110u32);

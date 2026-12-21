@@ -46,7 +46,7 @@ pub fn reference(path: &Path, expected: (u32, u32)) -> Result<image::RgbImage> {
 /// A JPEG, PNG or TIFF's own pixels as an opaque, small encoded-sRGB
 /// reference. Decode/profile/orientation handling is shared with the input
 /// loader. Alpha and floating-point files have no unambiguous display-referred
-/// reference and are refused, as in the macOS and Windows clients.
+/// reference and are refused at client boundaries.
 pub fn file_reference(path: &Path, expected: (u32, u32)) -> Result<image::RgbImage> {
     let (mut decoded, info, format) = crate::decode_no_limits(path)?;
     if !matches!(
@@ -167,7 +167,10 @@ impl CameraPreview {
             _ => image,
         };
         if image.width() < 64 || image.height() < 64 {
-            return Ok(CameraPreview { rgba: None, supported: true });
+            return Ok(CameraPreview {
+                rgba: None,
+                supported: true,
+            });
         }
         let declared = declared_for(file, from_thumbnail);
         let mut rgba = image.to_rgba8();
@@ -180,13 +183,20 @@ impl CameraPreview {
             }
             Some(Declared::Other) => false,
         };
-        Ok(CameraPreview { rgba: Some(rgba), supported })
+        Ok(CameraPreview {
+            rgba: Some(rgba),
+            supported,
+        })
     }
 
     /// The reference for a photograph of `expected` size (its decoded
     /// source): what [`camera_preview`] gives.
     pub fn reference(&self, expected: (u32, u32)) -> Result<image::RgbImage> {
-        let Some(rgba) = self.rgba.as_ref().filter(|_| expected.0 > 0 && expected.1 > 0) else {
+        let Some(rgba) = self
+            .rgba
+            .as_ref()
+            .filter(|_| expected.0 > 0 && expected.1 > 0)
+        else {
             return unusable("The camera preview is too small to match.");
         };
         if !self.supported {
@@ -197,10 +207,13 @@ impl CameraPreview {
         if !same_shape(f64::from(width) / f64::from(height), wanted) {
             // Only previews of another shape pay for the bar search.
             let gray: Vec<u8> = rgba.pixels().map(|p| luma(p.0)).collect();
-            let Some((x, y, w, h)) = trimming_bars(&gray, width as usize, height as usize, wanted) else {
+            let Some((x, y, w, h)) = trimming_bars(&gray, width as usize, height as usize, wanted)
+            else {
                 return unusable("The camera preview is framed differently from the photo.");
             };
-            return Ok(reduced(image::imageops::crop_imm(rgba, x as u32, y as u32, w as u32, h as u32).to_image()));
+            return Ok(reduced(
+                image::imageops::crop_imm(rgba, x as u32, y as u32, w as u32, h as u32).to_image(),
+            ));
         }
         Ok(reduced(rgba.clone()))
     }
@@ -471,7 +484,11 @@ impl<'a> Tiff<'a> {
 }
 
 /// Adobe RGB (1998) to sRGB, linear: rows are sRGB red, green, blue.
-const ADOBE_TO_SRGB: [[f64; 3]; 3] = [[1.3982832, -0.3982831, 0.0], [0.0, 1.0, 0.0], [0.0, -0.0429383, 1.0429383]];
+const ADOBE_TO_SRGB: [[f64; 3]; 3] = [
+    [1.3982832, -0.3982831, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, -0.0429383, 1.0429383],
+];
 
 /// Converts Adobe RGB (1998) pixels to sRGB, clipping what sRGB can't hold:
 /// the reference only has to be as bright as the camera's preview.
@@ -723,7 +740,7 @@ mod tests {
         pixels
     }
 
-    /// The macOS app's cases (`ExposurePlacementTests`).
+    /// Exposure placement cases.
     #[test]
     fn letterboxed_previews_are_trimmed_to_the_picture() {
         let (m240, m8) = (5976.0 / 3992.0, 3916.0 / 2634.0);
@@ -1030,15 +1047,29 @@ mod tests {
     #[test]
     fn adobe_rgb_tables_equal_converting_each_pixel() {
         fn per_pixel(rgba: &mut image::RgbaImage) {
-            const M: [[f64; 3]; 3] = [[1.3982832, -0.3982831, 0.0], [0.0, 1.0, 0.0], [0.0, -0.0429383, 1.0429383]];
-            let decode: Vec<f64> = (0..256).map(|v| (f64::from(v) / 255.0).powf(563.0 / 256.0)).collect();
+            const M: [[f64; 3]; 3] = [
+                [1.3982832, -0.3982831, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, -0.0429383, 1.0429383],
+            ];
+            let decode: Vec<f64> = (0..256)
+                .map(|v| (f64::from(v) / 255.0).powf(563.0 / 256.0))
+                .collect();
             let encode = |v: f64| {
                 let v = v.clamp(0.0, 1.0);
-                let e = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+                let e = if v <= 0.0031308 {
+                    12.92 * v
+                } else {
+                    1.055 * v.powf(1.0 / 2.4) - 0.055
+                };
                 (e * 255.0).round() as u8
             };
             for p in rgba.pixels_mut() {
-                let linear = [decode[p[0] as usize], decode[p[1] as usize], decode[p[2] as usize]];
+                let linear = [
+                    decode[p[0] as usize],
+                    decode[p[1] as usize],
+                    decode[p[2] as usize],
+                ];
                 for c in 0..3 {
                     p[c] = encode(M[c][0] * linear[0] + M[c][1] * linear[1] + M[c][2] * linear[2]);
                 }
@@ -1051,7 +1082,10 @@ mod tests {
         let (mut tables, mut each) = (every.clone(), every);
         adobe_to_srgb(&mut tables);
         per_pixel(&mut each);
-        assert!(tables == each, "the tables differ from converting each pixel");
+        assert!(
+            tables == each,
+            "the tables differ from converting each pixel"
+        );
     }
 
     /// Not a RAW: no preview, and it says so.

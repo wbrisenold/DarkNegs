@@ -45,7 +45,7 @@ const LUT_FILE_NAMES: [&str; 1] = ["Referent_LogC3_to_Rec709.cube"];
 const EMBEDDED_CUBE: &str =
     include_str!("../../../data/luts/referent/Referent_LogC3_to_Rec709.cube");
 
-/// Where Resolve installs Luma Production's Referent viewing LUTs on macOS.
+/// Where host installs Referent viewing LUTs.
 const RESOLVE_REFERENT_DIR: &str = "/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma Production LUTs/Viewing and Output/Referent";
 
 type CubeCacheEntry = (u64, u128, Arc<Lut3d>);
@@ -87,7 +87,15 @@ pub(crate) fn gpu_scan_lut(output_color_space: &str) -> Result<spektrafilm_gpu::
                 let e_gamut = allocated.map(|v| 2.0f64.powf(log2_min + v * log2_span));
                 let linear_rec709 = colorspace::mat3_vec_f64(&from_e_gamut, e_gamut);
                 let rendered = transform_rec709(&lut, linear_rec709);
-                data.push([rendered[0] as f32, rendered[1] as f32, rendered[2] as f32, 0.0]);
+                // Store BT.1886-encoded display codes: the log grid is coarse
+                // (0.39 stops per cell), and interpolating encoded values keeps
+                // smooth gradients accurate. Shader decodes with ^2.4.
+                data.push([
+                    rendered[0].max(0.0).powf(1.0 / 2.4) as f32,
+                    rendered[1].max(0.0).powf(1.0 / 2.4) as f32,
+                    rendered[2].max(0.0).powf(1.0 / 2.4) as f32,
+                    0.0,
+                ]);
             }
         }
     }
@@ -167,7 +175,10 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |time| time.as_nanos());
     let cache = CUBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((len, stamp, lut)) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(path)
+    if let Some((len, stamp, lut)) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(path)
         && *len == metadata.len()
         && *stamp == modified
     {
@@ -176,7 +187,9 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("Cannot read Referent LUT {}: {e}", path.display()))?;
     let lut = parse_cube(&text)?;
-    let mut entries = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut entries = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     entries.insert(path.to_path_buf(), (metadata.len(), modified, lut.clone()));
     Ok(lut)
 }
@@ -298,10 +311,7 @@ fn transplant(referent: [f64; 3], agx: [f64; 3]) -> [f64; 3] {
     }
     let [agx_l, agx_a, agx_b] = oklab(agx);
     let chroma = agx_a.hypot(agx_b);
-    let (hue_cos, hue_sin) = (
-        referent_a / referent_chroma,
-        referent_b / referent_chroma,
-    );
+    let (hue_cos, hue_sin) = (referent_a / referent_chroma, referent_b / referent_chroma);
     let mut out = from_oklab([agx_l, chroma * hue_cos, chroma * hue_sin]);
     // Setting chroma moves linear luminance, and pinning luminance moves
     // chroma back by a few percent; four passes converge to both at once.
@@ -453,7 +463,10 @@ mod tests {
         for step in 0..=32 {
             let code = f64::from(step) / 32.0;
             let out = lut.sample([code; 3])[0];
-            assert!(out.is_finite() && out >= previous - 1.0e-6, "neutral falls at {code}");
+            assert!(
+                out.is_finite() && out >= previous - 1.0e-6,
+                "neutral falls at {code}"
+            );
             previous = out;
         }
     }
@@ -640,9 +653,15 @@ mod tests {
         let compiled = gpu_scan_lut("sRGB").expect("GPU LUT");
         let lut = Lut3d::from_triplets(
             compiled.size as usize,
-            compiled.rgba.iter().flat_map(|rgba| rgba[..3].iter().copied()).collect(),
+            compiled
+                .rgba
+                .iter()
+                .flat_map(|rgba| rgba[..3].iter().copied())
+                .collect(),
         );
-        let reference = resolve_lut_path().map_or_else(|| embedded_lut(), |path| load_cube(&path)).unwrap();
+        let reference = resolve_lut_path()
+            .map_or_else(|| embedded_lut(), |path| load_cube(&path))
+            .unwrap();
         let mut worst = 0.0f64;
         for i in 0..128 {
             let x = f64::from(i);
@@ -657,7 +676,7 @@ mod tests {
                     / (crate::agx_blender::LOG2_MAX - crate::agx_blender::LOG2_MIN))
                     .clamp(0.0, 1.0)
             });
-            let approx = lut.sample(allocated);
+            let approx = lut.sample(allocated).map(|v| v.max(0.0).powf(2.4));
             let expected = transform_rec709(&reference, rgb);
             for c in 0..3 {
                 worst = worst.max((approx[c] - expected[c]).abs());

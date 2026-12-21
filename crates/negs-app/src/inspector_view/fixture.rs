@@ -18,6 +18,7 @@ pub struct Fixture {
     pub catalog: Value,
     pub lab_all_controls: bool,
     pub more_adjustments: String,
+    pub panel_tabs: String,
     pub match_new_photos: bool,
     pub color_space: String,
     pub output_format: String,
@@ -29,6 +30,8 @@ pub struct Fixture {
     pub hue_family: String,
     pub is_raw: bool,
     pub lens_supported: bool,
+    pub highlight_range_pixels: usize,
+    pub native_highlight_reconstruction: bool,
     pub has_source: bool,
     pub photo_size: Size,
     pub source_size: (u32, u32),
@@ -93,6 +96,7 @@ impl Fixture {
             catalog: Value::Null,
             lab_all_controls: false,
             more_adjustments: String::new(),
+            panel_tabs: String::new(),
             match_new_photos: true,
             color_space: "sRGB".into(),
             output_format: "png".into(),
@@ -104,6 +108,8 @@ impl Fixture {
             hue_family: "red".into(),
             is_raw: false,
             lens_supported: false,
+            highlight_range_pixels: 0,
+            native_highlight_reconstruction: false,
             has_source: true,
             photo_size: Size::ZERO,
             source_size: (0, 0),
@@ -136,6 +142,8 @@ impl Fixture {
             prefs: Prefs {
                 lab_all_controls: self.lab_all_controls,
                 more_adjustments: &self.more_adjustments,
+                panel_tabs: &self.panel_tabs,
+                panel_tabs: "",
                 match_new_photos: self.match_new_photos,
                 color_space: &self.color_space,
                 output_format: &self.output_format,
@@ -148,6 +156,8 @@ impl Fixture {
             },
             is_raw: self.is_raw,
             lens_supported: self.lens_supported,
+            highlight_range_pixels: self.highlight_range_pixels,
+            native_highlight_reconstruction: self.native_highlight_reconstruction,
             has_source: self.has_source,
             photo_size: self.photo_size,
             source_size: self.source_size,
@@ -165,7 +175,7 @@ impl Fixture {
     }
 
     pub fn ui(&self) -> InspectorUi<'_> {
-        InspectorUi { tab: self.tab, expanded: if self.all_open { Expanded::All } else { Expanded::Titles(&self.expanded) }, decimal: self.decimal }
+        InspectorUi { tab: self.tab, panel_tabs: &self.panel_tabs, expanded: if self.all_open { Expanded::All } else { Expanded::Titles(&self.expanded) }, decimal: self.decimal }
     }
 
     pub fn view(&self) -> super::InspectorView {

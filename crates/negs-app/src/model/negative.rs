@@ -8,8 +8,8 @@
 //! only if it's still the newest and the photograph is still read the way
 //! it asked about; a newer request supersedes it.
 
-use super::*;
 use super::library_map as map;
+use super::*;
 use crate::negative::{self as neg, BaseStatus, Pick};
 use negs_library::Item;
 use std::collections::HashMap;
@@ -101,7 +101,12 @@ struct Asker {
 }
 
 impl Asker {
-    fn ask(&self, name: &str, changes: &[(String, Value)], extra: &[(&str, Value)]) -> Result<Value> {
+    fn ask(
+        &self,
+        name: &str,
+        changes: &[(String, Value)],
+        extra: &[(&str, Value)],
+    ) -> Result<Value> {
         let mut command = self.template.clone();
         command["command"] = json!(name);
         for (path, value) in changes {
@@ -155,15 +160,32 @@ fn answer_key(state: &EditState) -> Option<String> {
 }
 
 fn filtration(state: &EditState) -> (Value, Value) {
-    (state.value("enlarger.m_filter_shift").clone(), state.value("enlarger.y_filter_shift").clone())
+    (
+        state.value("enlarger.m_filter_shift").clone(),
+        state.value("enlarger.y_filter_shift").clone(),
+    )
 }
 
 /// "Magenta 4.4, yellow −1.8, print exposure 0.87".
 fn balance_sentence(changes: &[(String, Value)], decimal: char) -> String {
-    let get = |path: &str| changes.iter().find(|(p, _)| p == path).map(|(_, v)| json::number(v));
-    let f = |v: f64, places: usize| format!("{v:.places$}").replace('-', "−").replace('.', &decimal.to_string());
-    let exposure = get("enlarger.print_exposure").map_or_else(String::new, |e| format!(", print exposure {}", f(e, 2)));
-    format!("Magenta {}, yellow {}{exposure}", f(get("enlarger.m_filter_shift").unwrap_or(0.0), 1), f(get("enlarger.y_filter_shift").unwrap_or(0.0), 1))
+    let get = |path: &str| {
+        changes
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, v)| json::number(v))
+    };
+    let f = |v: f64, places: usize| {
+        format!("{v:.places$}")
+            .replace('-', "−")
+            .replace('.', &decimal.to_string())
+    };
+    let exposure = get("enlarger.print_exposure")
+        .map_or_else(String::new, |e| format!(", print exposure {}", f(e, 2)));
+    format!(
+        "Magenta {}, yellow {}{exposure}",
+        f(get("enlarger.m_filter_shift").unwrap_or(0.0), 1),
+        f(get("enlarger.y_filter_shift").unwrap_or(0.0), 1)
+    )
 }
 
 /// What reading one frame of a roll found for it (`RollFrame`).
@@ -208,14 +230,27 @@ fn read_roll_frame(
         return Ok(frame);
     }
     if json::boolean(&found["found"]) {
-        frame.changes.push(("film_render.base".into(), found["base"].clone()));
-        frame.changes.push(("film_render.convert.exposure_compensation_ev".into(), found["exposure_ev"].clone()));
+        frame
+            .changes
+            .push(("film_render.base".into(), found["base"].clone()));
+        frame.changes.push((
+            "film_render.convert.exposure_compensation_ev".into(),
+            found["exposure_ev"].clone(),
+        ));
     } else {
-        let light = |f: Option<&crate::photo_facts::PhotoFacts>| f.map_or((None, None, None), |f| (f.exposure, f.aperture, f.iso));
+        let light = |f: Option<&crate::photo_facts::PhotoFacts>| {
+            f.map_or((None, None, None), |f| (f.exposure, f.aperture, f.iso))
+        };
         let own = crate::photo_facts::PhotoFacts::read(photo);
         let stops = neg::scan_stops(light(own.as_ref()), light(facts));
-        let ev = neg::exposure_ev(json::number(reference.value("film_render.convert.exposure_compensation_ev")), stops);
-        frame.changes.push(("film_render.convert.exposure_compensation_ev".into(), json!(ev)));
+        let ev = neg::exposure_ev(
+            json::number(reference.value("film_render.convert.exposure_compensation_ev")),
+            stops,
+        );
+        frame.changes.push((
+            "film_render.convert.exposure_compensation_ev".into(),
+            json!(ev),
+        ));
     }
     let mut metered = joined.params.clone();
     for (path, value) in &frame.changes {
@@ -224,7 +259,10 @@ fn read_roll_frame(
     let bounds = neg::bounds(&found["picture"]).map(|b| ("bounds", b));
     if let Ok(result) = ask("negative_meter", &metered, bounds) {
         if !result["print_exposure"].is_null() {
-            frame.changes.push(("enlarger.print_exposure".into(), result["print_exposure"].clone()));
+            frame.changes.push((
+                "enlarger.print_exposure".into(),
+                result["print_exposure"].clone(),
+            ));
         }
     }
     if !target.crop.cropped() {
@@ -270,7 +308,13 @@ impl Model {
 
     /// `id` chosen in the tray or a menu: a film leaves a negative (unless
     /// it's the film the negative is read as), a paper keeps it.
-    pub fn choosing_stock(&self, state: &EditState, id: &str, paper: bool, read_as: bool) -> EditState {
+    pub fn choosing_stock(
+        &self,
+        state: &EditState,
+        id: &str,
+        paper: bool,
+        read_as: bool,
+    ) -> EditState {
         if read_as && !paper {
             let mut next = state::choosing(state, id, false, true, &self.stocks);
             json::set(&mut next.params, "io.scan_film", json!(false));
@@ -282,7 +326,13 @@ impl Model {
 
     /// A stock tile's helper request: as choosing it would develop, and on
     /// a negative its base found for another film, or Auto for another paper.
-    pub(super) fn tile_command(&self, state: &EditState, stock: &Stock, source: &Path, generation: u64) -> Value {
+    pub(super) fn tile_command(
+        &self,
+        state: &EditState,
+        stock: &Stock,
+        source: &Path,
+        generation: u64,
+    ) -> Value {
         let read_as = self.tray().is_some_and(|t| t.read_as);
         let negative = neg::is_negative(state);
         let from = if negative && !stock.paper && !read_as { neg::leaving(state, &self.defaults) } else { state.clone() };
@@ -336,7 +386,9 @@ impl Model {
     /// What the rebate finder read on this photograph as it's read now.
     fn negative_survey(&self) -> Option<&Survey> {
         let key = neg::key(&self.state)?;
-        self.negative.surveys.iter().rev().find(|s| s.generation == self.source_generation && s.key.as_deref() == Some(key.as_str()))
+        self.negative.surveys.iter().rev().find(|s| {
+            s.generation == self.source_generation && s.key.as_deref() == Some(key.as_str())
+        })
     }
 
     fn keep_survey(&mut self, survey: Survey) {
@@ -371,12 +423,24 @@ impl Model {
         }
         let survey = self.negative_survey().filter(|s| !s.base.is_null())?;
         if neg::same_base(&survey.base, base) {
-            return Some(BaseStatus { found: survey.found, picked: false, edge: survey.edge.clone(), by_hand: false, from_roll: false });
+            return Some(BaseStatus {
+                found: survey.found,
+                picked: false,
+                edge: survey.edge.clone(),
+                by_hand: false,
+                from_roll: false,
+            });
         }
         // Not what a detection finds: a frame of a roll without clear film
         // of its own has the roll's; otherwise it was picked or set by hand.
         let from_roll = self.state.roll.is_some() && !survey.found;
-        Some(BaseStatus { found: false, picked: false, edge: None, by_hand: !from_roll, from_roll })
+        Some(BaseStatus {
+            found: false,
+            picked: false,
+            edge: None,
+            by_hand: !from_roll,
+            from_roll,
+        })
     }
 
     /// The scan doesn't look like a colour negative, in Prep's words.
@@ -435,21 +499,34 @@ impl Model {
     /// turns and the flip to the whole photograph
     /// (`PhotographView.photographFraction`).
     pub fn picked_shown_point(&mut self, shown: [f64; 2]) {
-        let point = crate::crop::unshown_point(self.state.orientation(), &self.shown_crop(), self.shown_image_size(), shown).map_or([-1.0, -1.0], |p| [p.x, p.y]);
+        let point = crate::crop::unshown_point(
+            self.state.orientation(),
+            &self.shown_crop(),
+            self.shown_image_size(),
+            shown,
+        )
+        .map_or([-1.0, -1.0], |p| [p.x, p.y]);
         self.picked_negative_point(point);
     }
 
     /// A click on the canvas while picking: `point` is a fraction of the
     /// whole, uncropped photograph, from its top left.
     pub fn picked_negative_point(&mut self, point: [f64; 2]) {
-        let Some(pick) = self.negative.pick.take() else { return };
+        let Some(pick) = self.negative.pick.take() else {
+            return;
+        };
         self.mark(dirty::CANVAS | dirty::INSPECTOR | dirty::STATUS);
         if !(0.0..=1.0).contains(&point[0]) || !(0.0..=1.0).contains(&point[1]) {
             return;
         }
         match pick {
             Pick::Base => self.detect_negative_base(Some(point), true, false),
-            Pick::Neutral => self.negative_print("negative_neutral", Some(point), "Balancing on the grey…", "Pick Neutral"),
+            Pick::Neutral => self.negative_print(
+                "negative_neutral",
+                Some(point),
+                "Balancing on the grey…",
+                "Pick Neutral",
+            ),
         }
     }
 
@@ -481,7 +558,9 @@ impl Model {
         work: impl FnOnce(&mut Asker) -> Result<T> + Send + 'static,
         done: impl FnOnce(&mut Model, T) + Send + 'static,
     ) {
-        let (Some(engine), Some(source)) = (self.engine.clone(), self.source.clone()) else { return };
+        let (Some(engine), Some(source)) = (self.engine.clone(), self.source.clone()) else {
+            return;
+        };
         let snapshot = self.render_state();
         let generation = self.source_generation;
         let mut asker = Asker {
@@ -545,7 +624,12 @@ impl Model {
         if let Some(point) = point {
             self.negative.point = Some((generation, point));
         }
-        let point = point.or_else(|| self.negative.point.filter(|(g, _)| *g == generation).map(|(_, p)| p));
+        let point = point.or_else(|| {
+            self.negative
+                .point
+                .filter(|(g, _)| *g == generation)
+                .map(|(_, p)| p)
+        });
         let asked = self.state.clone();
         let working = if point.is_none() { "Finding the film base…" } else { "Reading the base…" };
         self.run_negative(
@@ -560,9 +644,18 @@ impl Model {
                 }
                 let mut changes: Vec<(String, Value)> = vec![
                     ("film_render.base".into(), reply["base"].clone()),
-                    ("film_render.convert.exposure_compensation_ev".into(), reply["exposure_ev"].clone()),
-                    ("enlarger.m_filter_shift".into(), reply["m_filter_shift"].clone()),
-                    ("enlarger.y_filter_shift".into(), reply["y_filter_shift"].clone()),
+                    (
+                        "film_render.convert.exposure_compensation_ev".into(),
+                        reply["exposure_ev"].clone(),
+                    ),
+                    (
+                        "enlarger.m_filter_shift".into(),
+                        reply["m_filter_shift"].clone(),
+                    ),
+                    (
+                        "enlarger.y_filter_shift".into(),
+                        reply["y_filter_shift"].clone(),
+                    ),
                 ];
                 // Each frame gets its own print exposure, as a printer exposes each frame.
                 if let Some(exposure) = asker.meter(&changes) {
@@ -578,7 +671,14 @@ impl Model {
                     for (path, value) in &changes {
                         json::set(&mut next.params, path, value.clone());
                     }
-                    model.apply(next, if point.is_none() { "Detect Film Base" } else { "Pick Film Base" });
+                    model.apply(
+                        next,
+                        if point.is_none() {
+                            "Detect Film Base"
+                        } else {
+                            "Pick Film Base"
+                        },
+                    );
                 } else {
                     model.fold_negative(changes, asked, generation);
                 }
@@ -621,7 +721,10 @@ impl Model {
                 json::set(&mut next.params, &path, value);
             }
             self.replace_state(next);
-        } else if neg::same_base(self.state.value("film_render.base"), json::get(&self.defaults, "film_render.base")) {
+        } else if neg::same_base(
+            self.state.value("film_render.base"),
+            json::get(&self.defaults, "film_render.base"),
+        ) {
             self.detect_negative_base(None, false, false);
         }
     }
@@ -705,12 +808,23 @@ impl Model {
 
     /// Prep › Auto: a minilab's print of this frame.
     pub fn auto_print_negative(&mut self) {
-        self.negative_print("negative_auto", None, "Printing like a minilab…", "Auto Print");
+        self.negative_print(
+            "negative_auto",
+            None,
+            "Printing like a minilab…",
+            "Auto Print",
+        );
     }
 
     /// Auto, or the neutral picker: the magenta and yellow, then the print
     /// exposure metered for them, as one undo step.
-    fn negative_print(&mut self, name: &'static str, point: Option<[f64; 2]>, working: &str, action: &'static str) {
+    fn negative_print(
+        &mut self,
+        name: &'static str,
+        point: Option<[f64; 2]>,
+        working: &str,
+        action: &'static str,
+    ) {
         if !self.is_negative() || self.negative_busy() {
             return;
         }
@@ -725,9 +839,19 @@ impl Model {
                     extra.extend(asker.bounds().map(|b| ("bounds", b)));
                 }
                 let reply = asker.ask(name, &[], &extra)?;
-                let mut changes: Vec<(String, Value)> =
-                    vec![("enlarger.m_filter_shift".into(), reply["m_filter_shift"].clone()), ("enlarger.y_filter_shift".into(), reply["y_filter_shift"].clone())];
-                let exposure = Some(reply["print_exposure"].clone()).filter(|v| !v.is_null()).or_else(|| asker.meter(&changes));
+                let mut changes: Vec<(String, Value)> = vec![
+                    (
+                        "enlarger.m_filter_shift".into(),
+                        reply["m_filter_shift"].clone(),
+                    ),
+                    (
+                        "enlarger.y_filter_shift".into(),
+                        reply["y_filter_shift"].clone(),
+                    ),
+                ];
+                let exposure = Some(reply["print_exposure"].clone())
+                    .filter(|v| !v.is_null())
+                    .or_else(|| asker.meter(&changes));
                 changes.extend(exposure.map(|e| ("enlarger.print_exposure".to_string(), e)));
                 Ok(changes)
             },
@@ -760,7 +884,10 @@ impl Model {
                     model.apply(next, "Crop to Picture");
                 }
                 Some(_) => {}
-                None => model.status = "No clear film round the picture to crop to: crop it by hand.".into(),
+                None => {
+                    model.status =
+                        "No clear film round the picture to crop to: crop it by hand.".into()
+                }
             },
         );
     }
@@ -771,7 +898,9 @@ impl Model {
         if !self.is_negative() || self.state.crop.cropped() || self.cropping() {
             return;
         }
-        let Some(crop) = self.negative_survey().and_then(|s| neg::crop(&s.picture)) else { return };
+        let Some(crop) = self.negative_survey().and_then(|s| neg::crop(&s.picture)) else {
+            return;
+        };
         let mut next = self.state.clone();
         next.crop = crop;
         self.apply(next, "Crop to Picture");
@@ -792,27 +921,42 @@ impl Model {
         if self.negative.looks.is_some_and(|(g, _)| g == generation) || self.negative.checking == Some(generation) || !self.has_developed_frame() {
             return;
         }
-        let (Some(engine), Some(source), Some(film)) = (self.engine.clone(), self.source.clone(), self.negative_film(&self.state)) else { return };
+        let (Some(engine), Some(source), Some(film)) = (
+            self.engine.clone(),
+            self.source.clone(),
+            self.negative_film(&self.state),
+        ) else {
+            return;
+        };
         self.negative.checking = Some(generation);
         let command = json!({"command": "negative_check", "input": source, "source_generation": generation, "film": film, "params": self.render_state().params});
-        engine.request(command, engine::timeout_for("negative_check"), move |result| {
-            host::post(move |model: &mut Model| {
-                if model.negative.checking == Some(generation) {
-                    model.negative.checking = None;
-                }
-                let Ok((_, result)) = result else { return };
-                if generation != model.source_generation {
-                    return;
-                }
-                model.negative.looks = Some((generation, json::boolean(&result["looks_negative"])));
-                if model.looks_like_a_negative()
-                    && let Some(tray) = model.previews.tray.as_mut().filter(|t| !t.paper && !t.read_as)
-                {
-                    tray.opens_on_scan = true;
-                    model.mark(dirty::TRAY);
-                }
-            });
-        });
+        engine.request(
+            command,
+            engine::timeout_for("negative_check"),
+            move |result| {
+                host::post(move |model: &mut Model| {
+                    if model.negative.checking == Some(generation) {
+                        model.negative.checking = None;
+                    }
+                    let Ok((_, result)) = result else { return };
+                    if generation != model.source_generation {
+                        return;
+                    }
+                    model.negative.looks =
+                        Some((generation, json::boolean(&result["looks_negative"])));
+                    if model.looks_like_a_negative()
+                        && let Some(tray) = model
+                            .previews
+                            .tray
+                            .as_mut()
+                            .filter(|t| !t.paper && !t.read_as)
+                    {
+                        tray.opens_on_scan = true;
+                        model.mark(dirty::TRAY);
+                    }
+                });
+            },
+        );
     }
 
     /// A negative shown without its survey (opened again, at launch, or put
@@ -824,7 +968,13 @@ impl Model {
             return;
         }
         let snapshot = self.render_state();
-        let (Some(engine), Some(source), Some(key)) = (self.engine.clone(), self.source.clone(), neg::key(&snapshot)) else { return };
+        let (Some(engine), Some(source), Some(key)) = (
+            self.engine.clone(),
+            self.source.clone(),
+            neg::key(&snapshot),
+        ) else {
+            return;
+        };
         let generation = self.source_generation;
         let tag = (generation, key.clone());
         if self.negative.surveying.contains(&tag) {
@@ -832,18 +982,22 @@ impl Model {
         }
         self.negative.surveying.push(tag.clone());
         let command = json!({"command": "negative_base", "input": source, "source_generation": generation, "film": snapshot.film, "paper": snapshot.paper, "params": snapshot.params});
-        engine.request(command, engine::timeout_for("negative_base"), move |result| {
-            host::post(move |model: &mut Model| {
-                model.negative.surveying.retain(|t| *t != tag);
-                let Ok((_, reply)) = result else { return };
-                if generation != model.source_generation {
-                    return;
-                }
-                model.note_flat_field(&reply["flat_field"]);
-                model.keep_survey(Survey::of(generation, Some(key), &reply));
-                model.mark(dirty::INSPECTOR);
-            });
-        });
+        engine.request(
+            command,
+            engine::timeout_for("negative_base"),
+            move |result| {
+                host::post(move |model: &mut Model| {
+                    model.negative.surveying.retain(|t| *t != tag);
+                    let Ok((_, reply)) = result else { return };
+                    if generation != model.source_generation {
+                        return;
+                    }
+                    model.note_flat_field(&reply["flat_field"]);
+                    model.keep_survey(Survey::of(generation, Some(key), &reply));
+                    model.mark(dirty::INSPECTOR);
+                });
+            },
+        );
     }
 
     /// Keeps the helper's answer about the flat field for this photograph.
@@ -863,8 +1017,14 @@ impl Model {
     /// Prep's Flat field row: this frame's light frame and whether it was used.
     pub fn flat_field(&self) -> neg::FlatField {
         let answer = &self.negative.flat_answer;
-        let mine = self.source.as_ref().is_some_and(|s| answer["input"] == json!(s));
-        neg::FlatField::of(json::string(self.value(neg::FLAT_FIELD)), if mine { answer } else { &Value::Null })
+        let mine = self
+            .source
+            .as_ref()
+            .is_some_and(|s| answer["input"] == json!(s));
+        neg::FlatField::of(
+            json::string(self.value(neg::FLAT_FIELD)),
+            if mine { answer } else { &Value::Null },
+        )
     }
 
     /// Prep › Flat field › Choose…: the light frame for this negative (and,
@@ -874,7 +1034,11 @@ impl Model {
             return;
         }
         let mut next = self.state.clone();
-        json::set(&mut next.params, neg::FLAT_FIELD, json!(light.to_string_lossy()));
+        json::set(
+            &mut next.params,
+            neg::FLAT_FIELD,
+            json!(light.to_string_lossy()),
+        );
         self.apply(next, "Choose Flat Field");
     }
 
@@ -896,7 +1060,9 @@ impl Model {
         if !self.is_negative() || self.negative_busy() || self.cropping() {
             return;
         }
-        let Some(roll) = self.state.roll.clone().filter(|r| !r.filtered(&self.state)) else { return };
+        let Some(roll) = self.state.roll.clone().filter(|r| !r.filtered(&self.state)) else {
+            return;
+        };
         let decimal = host::decimal_separator();
         let (m, y) = (roll.magenta, roll.yellow);
         self.run_negative(
@@ -904,7 +1070,10 @@ impl Model {
             false,
             false,
             move |asker| {
-                let mut changes: Vec<(String, Value)> = vec![("enlarger.m_filter_shift".into(), json!(m)), ("enlarger.y_filter_shift".into(), json!(y))];
+                let mut changes: Vec<(String, Value)> = vec![
+                    ("enlarger.m_filter_shift".into(), json!(m)),
+                    ("enlarger.y_filter_shift".into(), json!(y)),
+                ];
                 if let Some(exposure) = asker.meter(&changes) {
                     changes.push(("enlarger.print_exposure".into(), exposure));
                 }
@@ -938,7 +1107,9 @@ impl Model {
         if !self.is_negative() || self.negative_busy() || self.cropping() || self.source.is_none() {
             return;
         }
-        let Some(paths) = self.engine_paths().cloned() else { return };
+        let Some(paths) = self.engine_paths().cloned() else {
+            return;
+        };
         let open = self.library_item();
         let mut items = self.shown_items();
         if let Some(open) = &open
@@ -966,7 +1137,14 @@ impl Model {
             items
                 .iter()
                 .filter(|i| Some(*i) != open.as_ref())
-                .map(|i| (i.clone(), library.opening_state(i).and_then(|s| map::from_library(&s, limit).ok())))
+                .map(|i| {
+                    (
+                        i.clone(),
+                        library
+                            .opening_state(i)
+                            .and_then(|s| map::from_library(&s, limit).ok()),
+                    )
+                })
                 .collect()
         } else {
             vec![]
@@ -999,7 +1177,15 @@ impl Model {
                         }
                     });
                     let Some(target) = target else { continue };
-                    let frame = read_roll_frame(&helper, &item.photo, &target, index as u64 + 1, &job_roll, &job_reference, facts.as_ref())?;
+                    let frame = read_roll_frame(
+                        &helper,
+                        &item.photo,
+                        &target,
+                        index as u64 + 1,
+                        &job_roll,
+                        &job_reference,
+                        facts.as_ref(),
+                    )?;
                     frames.insert(item, frame);
                 }
                 helper.stop();
@@ -1007,8 +1193,14 @@ impl Model {
             },
             move |model, frames: Option<HashMap<Item, RollFrame>>| {
                 let Some(frames) = frames else {
-                    model.status = "The roll wasn't shared: this photograph doesn't look like a negative.".into();
-                    model.show_note(negs_library::Note { text: "Roll Not Shared".into(), detail: Some("this photograph doesn't look like a negative".into()), count: 1 });
+                    model.status =
+                        "The roll wasn't shared: this photograph doesn't look like a negative."
+                            .into();
+                    model.show_note(negs_library::Note {
+                        text: "Roll Not Shared".into(),
+                        detail: Some("this photograph doesn't look like a negative".into()),
+                        count: 1,
+                    });
                     return;
                 };
                 if model.library_item() != open {
@@ -1027,24 +1219,36 @@ impl Model {
                     let (limit, reference) = (model.state.limit_preview, reference.clone());
                     model.library_action(
                         |library| {
-                            library.change_each_edit(&joining, "Use for Whole Roll", "Roll Shared", |item, target| {
-                                let Ok(target) = map::from_library(target, limit) else { return target.clone() };
-                                let next = if *item == open {
-                                    EditState { roll: Some(roll.clone()), ..target }
-                                } else {
-                                    let mut next = neg::joining(&roll, &reference, &target);
-                                    if let Some(frame) = frames.get(item) {
-                                        for (path, value) in &frame.changes {
-                                            json::set(&mut next.params, path, value.clone());
+                            library.change_each_edit(
+                                &joining,
+                                "Use for Whole Roll",
+                                "Roll Shared",
+                                |item, target| {
+                                    let Ok(target) = map::from_library(target, limit) else {
+                                        return target.clone();
+                                    };
+                                    let next = if *item == open {
+                                        EditState {
+                                            roll: Some(roll.clone()),
+                                            ..target
                                         }
-                                        if let Some(crop) = frame.crop.filter(|_| !next.crop.cropped()) {
-                                            next.crop = crop;
+                                    } else {
+                                        let mut next = neg::joining(&roll, &reference, &target);
+                                        if let Some(frame) = frames.get(item) {
+                                            for (path, value) in &frame.changes {
+                                                json::set(&mut next.params, path, value.clone());
+                                            }
+                                            if let Some(crop) =
+                                                frame.crop.filter(|_| !next.crop.cropped())
+                                            {
+                                                next.crop = crop;
+                                            }
                                         }
-                                    }
-                                    next
-                                };
-                                map::to_library(&next)
-                            })
+                                        next
+                                    };
+                                    map::to_library(&next)
+                                },
+                            )
                         },
                         None,
                     );
@@ -1053,7 +1257,11 @@ impl Model {
                     let words = neg::skipped(skipped.len());
                     if let Some((note, _)) = model.shelf.note.as_mut() {
                         let detail = words.trim_end_matches('.').to_string();
-                        note.detail = Some(note.detail.take().map_or(detail.clone(), |d| format!("{d} · {detail}")));
+                        note.detail = Some(
+                            note.detail
+                                .take()
+                                .map_or(detail.clone(), |d| format!("{d} · {detail}")),
+                        );
                     }
                     model.status = words;
                 }

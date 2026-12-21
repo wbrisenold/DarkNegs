@@ -50,7 +50,10 @@ fn box_mean(
         .try_for_each(|(out, row)| {
             cancelled(cancel)?;
             let mut sum = f64::from(row[0]) * (r + 1) as f64;
-            sum += row[1..=r.min(w - 1)].iter().map(|&v| f64::from(v)).sum::<f64>();
+            sum += row[1..=r.min(w - 1)]
+                .iter()
+                .map(|&v| f64::from(v))
+                .sum::<f64>();
             sum += f64::from(row[w - 1]) * r.saturating_sub(w - 1) as f64;
             for x in 0..w {
                 out[x] = (sum / divisor) as f32;
@@ -84,7 +87,8 @@ fn box_mean(
                 let outgoing = y.saturating_sub(r) * w + x0;
                 for (i, sum) in sums.iter_mut().enumerate() {
                     out[y * sw + i] = (*sum / divisor) as f32;
-                    *sum += f64::from(horizontal[incoming + i]) - f64::from(horizontal[outgoing + i]);
+                    *sum +=
+                        f64::from(horizontal[incoming + i]) - f64::from(horizontal[outgoing + i]);
                 }
             }
             Ok(out)
@@ -165,7 +169,10 @@ impl GuidedBase {
             return Err("Invalid RAW guided-base subsampled dimensions".into());
         }
         small.par_chunks(16384).try_for_each(|block| {
-            if block.iter().any(|v| !v.is_finite() || !(*v * *v).is_finite()) {
+            if block
+                .iter()
+                .any(|v| !v.is_finite() || !(*v * *v).is_finite())
+            {
                 return Err("Non-finite RAW guided-base input".to_owned());
             }
             Ok(())
@@ -177,21 +184,40 @@ impl GuidedBase {
         );
         let (mut b, mut a) = (b?, a?);
         drop(square);
-        a.par_chunks_mut(16384).zip(b.par_chunks_mut(16384)).for_each(|(aa, bb)| {
-            for (a, b) in aa.iter_mut().zip(bb) {
-                let variance = (*a - *b * *b).max(0.0);
-                *a = variance / (variance + 0.01).max(0.0001);
-                *b = *b - *a * *b;
-            }
-        });
+        a.par_chunks_mut(16384)
+            .zip(b.par_chunks_mut(16384))
+            .for_each(|(aa, bb)| {
+                for (a, b) in aa.iter_mut().zip(bb) {
+                    let variance = (*a - *b * *b).max(0.0);
+                    *a = variance / (variance + 0.01).max(0.0001);
+                    *b = *b - *a * *b;
+                }
+            });
         let (mean_a, mean_b) = rayon::join(
             || box_mean(&a, lw, lh, radius, None),
             || box_mean(&b, lw, lh, radius, None),
         );
         let (mean_a, mean_b) = (mean_a?, mean_b?);
-        let xs = if (lw, lh) == (w, h) { Vec::new() } else { axis(lw, w) };
-        let ys = if (lw, lh) == (w, h) { Vec::new() } else { axis(lh, h) };
-        Ok(Self { w, h, lw, lh, mean_a, mean_b, xs, ys })
+        let xs = if (lw, lh) == (w, h) {
+            Vec::new()
+        } else {
+            axis(lw, w)
+        };
+        let ys = if (lw, lh) == (w, h) {
+            Vec::new()
+        } else {
+            axis(lh, h)
+        };
+        Ok(Self {
+            w,
+            h,
+            lw,
+            lh,
+            mean_a,
+            mean_b,
+            xs,
+            ys,
+        })
     }
 
     /// Evaluate the guided base at full-frame pixel `(x, y)` (clamped to

@@ -1,4 +1,4 @@
-//! Batch export (the Mac's `BatchExport.swift`): Export from the grid's
+//! Batch export: export from grid's
 //! selection develops each photograph with its own edits, one after
 //! another, into a folder. Its choices, the names it gives, the journal an
 //! unfinished batch leaves for the next launch, and the words its status
@@ -20,9 +20,11 @@ use crate::state::{self, EditState};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Naming {
-    #[default]
+    /// Export using `{name}_<film>` format.
     NameFilm,
+    /// Export using just `{name}` as the filename.
     Name,
+    /// User provides their own custom filename.
     Custom,
 }
 
@@ -52,9 +54,11 @@ impl Naming {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Existing {
-    #[default]
+    /// Use the next number in sequence.
     Number,
+    /// Replace the existing file.
     Replace,
+    /// Skip this file.
     Skip,
 }
 
@@ -175,10 +179,13 @@ impl Options {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
-    #[default]
+    /// The batch is still running.
     Waiting,
+    /// The batch completed successfully.
     Done,
+    /// The batch failed.
     Failed,
+    /// The batch was skipped.
     Skipped,
 }
 

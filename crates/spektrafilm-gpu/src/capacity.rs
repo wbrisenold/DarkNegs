@@ -212,9 +212,17 @@ mod tests {
 
     #[test]
     fn an_integrated_gpu_admits_a_preview_but_not_a_large_export() {
-        let limits = CapacityLimits { memory_budget: Some(1024 * MIB), ..six_gib() };
+        let limits = CapacityLimits {
+            memory_budget: Some(1024 * MIB),
+            ..six_gib()
+        };
         assert!(limits.image(4096, 2732).is_ok());
-        assert!(limits.image(8192, 5464).unwrap_err().contains("working set"));
+        assert!(
+            limits
+                .image(8192, 5464)
+                .unwrap_err()
+                .contains("working set")
+        );
     }
 
     #[test]

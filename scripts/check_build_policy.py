@@ -2,6 +2,7 @@
 """Regression gate for serialized, single-worker local builds."""
 
 from pathlib import Path
+import runpy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,5 +24,12 @@ if "launcher_contract.sh" not in warm:
     raise SystemExit("build policy regression: launcher contract gate missing")
 if "check_no_running_negs.py" not in warm:
     raise SystemExit("build policy regression: running Negs gate missing")
+checker = runpy.run_path(str(ROOT / "scripts/check_no_running_negs.py"))
+is_negs_process = checker["is_negs_process"]
+deleted_exe = str(ROOT / "app/target/release/Negs") + " (deleted)"
+if not is_negs_process(deleted_exe, ""):
+    raise SystemExit("build policy regression: running Negs gate misses replaced executable")
+if is_negs_process("/tmp/not-negs (deleted)", "unrelated process"):
+    raise SystemExit("build policy regression: running Negs gate matches unrelated process")
 
 print("build policy: serialized, one Cargo worker")

@@ -137,6 +137,8 @@ pub enum Kind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Note {
+    /// RAW highlight reconstruction status.
+    HighlightRecovery,
     /// An Image Size error, or that the preview shows fewer pixels.
     Size,
     /// What the brightness match did, or why it can't.
@@ -231,6 +233,28 @@ pub fn rows() -> &'static [Row] {
     ROWS.get_or_init(build_rows)
 }
 
+/// Applies saved tab destinations to whole adjustment panels and their rows.
+pub fn rows_with_panel_tabs(stored: &str) -> Vec<Row> {
+    let mut rows = rows().to_vec();
+    for (index, group) in ADJUSTMENT_GROUPS.iter().enumerate() {
+        let default = match group.section {
+            Section::Light => Tab::Light,
+            Section::Scan => Tab::Color,
+            Section::Camera | Section::Film | Section::Print => Tab::Film,
+        };
+        let tab = super::order::panel_tab(stored, group.title, default);
+        let Some(header) = rows.iter().position(|row| matches!(row.when, When::Group(i) if i == index)) else {
+            continue;
+        };
+        for (row_id, row) in rows.iter_mut().enumerate() {
+            if row_id == header || row.group == Some(header) {
+                row.tab = tab;
+            }
+        }
+    }
+    rows
+}
+
 fn build_rows() -> Vec<Row> {
     let mut rows = vec![];
     let add = |rows: &mut Vec<Row>, kind: Kind, tab: Tab, group: Option<usize>, when: When| {
@@ -241,8 +265,9 @@ fn build_rows() -> Vec<Row> {
     // An untitled section: 8 DIPs, the white balance, a rule.
     add(&mut rows, Kind::Section(""), prep, None, When::Raw);
     add(&mut rows, Kind::Choice("White balance", "io.raw_white_balance.mode", state::WHITE_BALANCE), prep, None, When::Raw);
-    add(&mut rows, Kind::Slider(state::WB_TEMPERATURE), prep, None, When::CustomWhiteBalance);
-    add(&mut rows, Kind::Slider(state::WB_TINT), prep, None, When::CustomWhiteBalance);
+    add(&mut rows, Kind::Slider(state::WB_TEMPERATURE), prep, None, When::Raw);
+    add(&mut rows, Kind::Slider(state::WB_TINT), prep, None, When::Raw);
+    add(&mut rows, Kind::Note(Note::HighlightRecovery), prep, None, When::Note);
     // Your negative: the film base, the scan light and the balance.
     add(&mut rows, Kind::Section("Film base"), prep, None, When::Negative);
     add(&mut rows, Kind::Note(Note::NegativeBase), prep, None, When::Note);
@@ -313,15 +338,13 @@ fn build_rows() -> Vec<Row> {
     for slider in state::PREP_COLOR {
         add(&mut rows, Kind::Slider(*slider), Tab::Color, None, When::Always);
     }
-    for (title, controls) in [("Skin Shaper", state::SKIN_SHAPER), ("Elastic Colour", state::ELASTIC_COLOR)] {
-        let group = add(&mut rows, Kind::Group { title, enable: None }, Tab::Color, None, When::Always);
-        for control in controls {
-            let kind = match *control {
-                Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
-                slider => Kind::Slider(slider),
-            };
-            add(&mut rows, kind, Tab::Color, Some(group), When::Always);
-        }
+    let group = add(&mut rows, Kind::Group { title: "Skin Shaper", enable: None }, Tab::Color, None, When::Always);
+    for control in state::SKIN_SHAPER {
+        let kind = match *control {
+            Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
+            slider => Kind::Slider(slider),
+        };
+        add(&mut rows, kind, Tab::Color, Some(group), When::Always);
     }
     add(&mut rows, Kind::Section("Hue Shaper"), Tab::Color, None, When::Always);
     add(&mut rows, Kind::HueFamily, Tab::Color, None, When::Always);
@@ -384,6 +407,7 @@ fn build_rows() -> Vec<Row> {
         let more = More::Section(section);
         add(rows, Kind::More(more), tab, None, When::More(more));
     };
+    groups(&mut rows, Tab::Light, Section::Light);
     // View › Show All Controls says so where it shows, with the way back.
     add(&mut rows, Kind::More(More::All), lab, None, When::More(More::All));
     add(&mut rows, Kind::Section("Camera"), lab, None, When::Always);

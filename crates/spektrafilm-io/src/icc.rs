@@ -48,7 +48,9 @@ pub fn profile(space: &RgbColourspace, linear: bool) -> Vec<u8> {
     let mut curve_entry = None;
     for (signature, body) in &tags {
         let shared = signature.ends_with(b"TRC");
-        let entry = if let (true, Some(entry)) = (shared, curve_entry) { entry } else {
+        let entry = if let (true, Some(entry)) = (shared, curve_entry) {
+            entry
+        } else {
             let entry = ((table_end + data.len()) as u32, body.len() as u32);
             data.extend_from_slice(body);
             while data.len() % 4 != 0 {
@@ -182,7 +184,9 @@ mod tests {
 
     fn xyz(tag: &[u8]) -> [f64; 3] {
         std::array::from_fn(|i| {
-            f64::from(i32::from_be_bytes(tag[8 + 4 * i..12 + 4 * i].try_into().unwrap())) / 65536.0
+            f64::from(i32::from_be_bytes(
+                tag[8 + 4 * i..12 + 4 * i].try_into().unwrap(),
+            )) / 65536.0
         })
     }
 

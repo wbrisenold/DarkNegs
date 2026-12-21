@@ -1,5 +1,5 @@
 //! Words written up their left side (turned −90°), as the tray's group names
-//! are (`Tray.swift` `rotationEffect(-90)`, Win32 `text_up`).
+//! are rotated -90 degrees.
 //!
 //! GPUI 0.2.2 can't turn text, so each name is rasterised once with
 //! `ab_glyph` at the window's scale into a straight-alpha BGRA8
@@ -243,7 +243,7 @@ fn make_with<F: Font>(font: &F, text: &str, size_pt: f32, scale: f32, color: Hsl
 }
 
 /// Where a turned word of `turned` sits, centred in a band `band_w` wide
-/// starting at `x` and on the span `top..top+span` (`Tray.swift`: the name
+/// starting at `x` and on span `top..top+span`: name
 /// framed `title × picture`).
 pub fn centred_origin(turned: &Turned, x: f32, band_w: f32, top: f32, span: f32) -> Point<Pixels> {
     point(

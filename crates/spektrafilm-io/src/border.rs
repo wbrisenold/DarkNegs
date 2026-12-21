@@ -1,8 +1,7 @@
 //! Presentation borders added around a rendered photograph.
 //!
 //! Borders are composited after the film pipeline and rotation, so changing
-//! one never re-renders. The macOS preview draws the same geometry with Core
-//! Animation (`macos/Sources/Spektrafilm/Border.swift`); keep the two in sync.
+//! one never re-renders. Preview draws same geometry; keep both paths in sync.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -74,7 +73,9 @@ impl FromStr for Rgb {
             hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid colour: {s} (expected #rrggbb)"
         );
-        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).expect("validated hex colour channel");
+        let channel = |i: usize| {
+            u8::from_str_radix(&hex[i..i + 2], 16).expect("validated hex colour channel")
+        };
         Ok(Self([channel(0), channel(2), channel(4)]))
     }
 }
@@ -267,7 +268,12 @@ pub fn add_border_rgb8_with(
 pub fn add_strip_rgb8(rgb: &[u8], w: u32, h: u32, strip: &Strip) -> (Vec<u8>, u32, u32) {
     let (cw, ch) = strip.canvas(w, h);
     let mut out = centered_rgb8(rgb, w, h, cw, ch, Rgb::BLACK.0);
-    overlay_strip_rgb8(&mut out, cw, ch, &strip.renderer(cw, ch, strip.turned(w, h)));
+    overlay_strip_rgb8(
+        &mut out,
+        cw,
+        ch,
+        &strip.renderer(cw, ch, strip.turned(w, h)),
+    );
     (out, cw, ch)
 }
 
@@ -275,15 +281,17 @@ fn centered_rgb8(src: &[u8], w: u32, h: u32, cw: u32, ch: u32, fill: [u8; 3]) ->
     let (w, h, cw, ch) = (w as usize, h as usize, cw as usize, ch as usize);
     let (x0, y0) = ((cw - w) / 2, (ch - h) / 2);
     let mut data = vec![0u8; cw * ch * 3];
-    data.par_chunks_exact_mut(cw * 3).enumerate().for_each(|(y, row)| {
-        for p in row.as_chunks_mut::<3>().0 {
-            *p = fill;
-        }
-        if y >= y0 && y < y0 + h {
-            let s = &src[(y - y0) * w * 3..][..w * 3];
-            row[x0 * 3..(x0 + w) * 3].copy_from_slice(s);
-        }
-    });
+    data.par_chunks_exact_mut(cw * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for p in row.as_chunks_mut::<3>().0 {
+                *p = fill;
+            }
+            if y >= y0 && y < y0 + h {
+                let s = &src[(y - y0) * w * 3..][..w * 3];
+                row[x0 * 3..(x0 + w) * 3].copy_from_slice(s);
+            }
+        });
     data
 }
 
@@ -301,23 +309,25 @@ fn framed_rgb8(
     let (cw, ch) = (w + 2 * offset, h + 2 * offset);
     let mut data = vec![0u8; cw * ch * 3];
     let ring = margin as usize..ch - margin as usize;
-    data.par_chunks_exact_mut(cw * 3).enumerate().for_each(|(y, row)| {
-        for p in row.as_chunks_mut::<3>().0 {
-            *p = fill;
-        }
-        if line > 0 && ring.contains(&y) {
-            for p in row[margin as usize * 3..(cw - margin as usize) * 3]
-                .as_chunks_mut::<3>()
-                .0
-            {
-                *p = line_color;
+    data.par_chunks_exact_mut(cw * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for p in row.as_chunks_mut::<3>().0 {
+                *p = fill;
             }
-        }
-        if (offset..offset + h).contains(&y) {
-            let s = &src[(y - offset) * w * 3..][..w * 3];
-            row[offset * 3..(offset + w) * 3].copy_from_slice(s);
-        }
-    });
+            if line > 0 && ring.contains(&y) {
+                for p in row[margin as usize * 3..(cw - margin as usize) * 3]
+                    .as_chunks_mut::<3>()
+                    .0
+                {
+                    *p = line_color;
+                }
+            }
+            if (offset..offset + h).contains(&y) {
+                let s = &src[(y - offset) * w * 3..][..w * 3];
+                row[offset * 3..(offset + w) * 3].copy_from_slice(s);
+            }
+        });
     (data, cw as u32, ch as u32)
 }
 
@@ -346,14 +356,23 @@ fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaIm
                     ((y1 * tw + x0) * 4, (1.0 - fx) * fy),
                     ((y1 * tw + x1) * 4, fx * fy),
                 ];
-                let alpha: f32 = taps.iter().map(|&(i, k)| f32::from(texels[i + 3]) * k).sum::<f32>() / 255.0;
+                let alpha: f32 = taps
+                    .iter()
+                    .map(|&(i, k)| f32::from(texels[i + 3]) * k)
+                    .sum::<f32>()
+                    / 255.0;
                 if alpha <= 0.0 {
                     continue;
                 }
                 for c in 0..3 {
-                    let tex: f32 = taps.iter().map(|&(i, k)| f32::from(texels[i + c]) * k).sum::<f32>() / 255.0;
+                    let tex: f32 = taps
+                        .iter()
+                        .map(|&(i, k)| f32::from(texels[i + c]) * k)
+                        .sum::<f32>()
+                        / 255.0;
                     let dst = f32::from(pixel[c]) / 255.0;
-                    pixel[c] = ((tex * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+                    pixel[c] = ((tex * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0)
+                        .round_ties_even() as u8;
                 }
             }
         });
@@ -362,20 +381,23 @@ fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaIm
 fn overlay_strip_rgb8(out: &mut [u8], width: u32, _height: u32, renderer: &Renderer<'_>) {
     let encoding = Encoding::new("sRGB", true);
     let w = width as usize;
-    out.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
-        let mut strip = vec![[0.0; 4]; w];
-        renderer.row(y as u32, &mut strip);
-        for (pixel, &[r, g, b, alpha]) in row.as_chunks_mut::<3>().0.iter_mut().zip(&strip) {
-            if alpha <= 0.0 {
-                continue;
+    out.par_chunks_exact_mut(w * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let mut strip = vec![[0.0; 4]; w];
+            renderer.row(y as u32, &mut strip);
+            for (pixel, &[r, g, b, alpha]) in row.as_chunks_mut::<3>().0.iter_mut().zip(&strip) {
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let colour = encoding.from_linear_srgb([r, g, b]);
+                for (value, c) in pixel.iter_mut().zip(colour) {
+                    let dst = f32::from(*value) / 255.0;
+                    *value = ((c * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0)
+                        .round_ties_even() as u8;
+                }
             }
-            let colour = encoding.from_linear_srgb([r, g, b]);
-            for (value, c) in pixel.iter_mut().zip(colour) {
-                let dst = f32::from(*value) / 255.0;
-                *value = ((c * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
-            }
-        }
-    });
+        });
 }
 
 /// The 120 film frame's texture, in the data directory.
@@ -674,7 +696,11 @@ mod tests {
         let mut rgb = Vec::with_capacity((w * h * 3) as usize);
         let mut f32_data = Vec::with_capacity((w * h * 3) as usize);
         for i in 0..(w * h) as usize {
-            let p = [(i % 251) as u8, ((i * 7) % 251) as u8, ((i * 13) % 251) as u8];
+            let p = [
+                (i % 251) as u8,
+                ((i * 7) % 251) as u8,
+                ((i * 13) % 251) as u8,
+            ];
             rgb.extend_from_slice(&p);
             for v in p {
                 f32_data.push(from_f32(f32::from(v) / 255.0));
@@ -685,9 +711,16 @@ mod tests {
         let load = |name: &str| image::open(dir.join(name)).map_err(anyhow::Error::from);
         let enc = Encoding::new("sRGB", true);
         let opts = BorderOptions::default();
-        for style in [BorderStyle::Solid, BorderStyle::Keyline, BorderStyle::Film, BorderStyle::Film35] {
-            let f32_out = add_border_with(&img, style, &opts, "kodak_portra_400", enc, &load).unwrap();
-            let (u8_out, uw, uh) = add_border_rgb8_with(&rgb, w, h, style, &opts, "kodak_portra_400", &load).unwrap();
+        for style in [
+            BorderStyle::Solid,
+            BorderStyle::Keyline,
+            BorderStyle::Film,
+            BorderStyle::Film35,
+        ] {
+            let f32_out =
+                add_border_with(&img, style, &opts, "kodak_portra_400", enc, &load).unwrap();
+            let (u8_out, uw, uh) =
+                add_border_rgb8_with(&rgb, w, h, style, &opts, "kodak_portra_400", &load).unwrap();
             assert_eq!((uw, uh), (f32_out.width, f32_out.height), "{style:?}");
             let max_diff = f32_out
                 .data
@@ -1057,7 +1090,7 @@ mod tests {
             films.push(stock);
         }
         assert_eq!(films.len(), STOCKS.len());
-        // The macOS preview shows prerendered strips.
+        // Preview shows prerendered strips.
         for stock in STOCKS.iter().map(|(id, ..)| *id).chain(["generic"]) {
             for format in ["full", "half"] {
                 let texture = data.join(format!("borders/35mm/{format}/{stock}.png"));
@@ -1103,9 +1136,15 @@ mod tests {
             // the 35 mm film is 24 mm of picture and 11 mm of rebate.
             let full = w.max(h) * 2 == w.min(h) * 3;
             let (along, across) = if full == (w > h) {
-                (f64::from(out.width) / f64::from(w), f64::from(out.height) / f64::from(h))
+                (
+                    f64::from(out.width) / f64::from(w),
+                    f64::from(out.height) / f64::from(h),
+                )
             } else {
-                (f64::from(out.height) / f64::from(h), f64::from(out.width) / f64::from(w))
+                (
+                    f64::from(out.height) / f64::from(h),
+                    f64::from(out.width) / f64::from(w),
+                )
             };
             // 38 mm of strip per 36 mm frame, 19 mm per 18 mm half-frame.
             assert!((along - 19.0 / 18.0).abs() < 0.01, "{w}x{h}: {along}");

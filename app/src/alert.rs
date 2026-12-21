@@ -1,4 +1,4 @@
-//! The alert sheet (L40, `AlertSheet.swift`, Win32's `ui/alert.rs`): what
+//! Alert sheet (L40): what
 //! isn't about the photograph on screen. It drops from under the title bar
 //! in the inspector's colours, 440 wide, and the window below the title
 //! band dims. The heading is Newsreader 20 600, the detail italic 16
@@ -389,7 +389,12 @@ pub fn render(
     card = card.child(buttons);
     let card = card.with_animation(
         ("alert-in", request.serial as usize),
-        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(if crate::motion::reduced() {
+            0
+        } else {
+            200
+        }))
+        .with_easing(ease_out_quint()),
         |card, k| card.mt(px(-40.0 * (1.0 - k))).opacity(k),
     );
     let (dim_hex, dim_alpha) = theme.tokens.dimming();

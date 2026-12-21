@@ -4500,6 +4500,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "base64 0.22.1",
+ "dirs",
  "gpui",
  "gpui_platform",
  "iced",
@@ -4520,6 +4521,7 @@ name = "negs-library"
 version = "0.21.0"
 dependencies = [
  "duckdb",
+ "rand 0.9.5",
 ]
 
 [[package]]
@@ -6687,6 +6689,7 @@ dependencies = [
  "flashraw",
  "flate2",
  "image",
+ "rand 0.9.5",
  "rawler",
  "rayon",
  "serde",

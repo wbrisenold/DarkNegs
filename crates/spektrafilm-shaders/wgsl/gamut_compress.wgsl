@@ -33,6 +33,14 @@ struct Params {
     xyz2rgb_r2: vec4<f32>,
     // CAM16 D_RGB (xyz) and A_w (w) for the output whitepoint.
     cam16_white: vec4<f32>,
+    u4_controls: vec4<f32>,
+    u4_flags: vec4<u32>,
+    output2working_r0: vec4<f32>,
+    output2working_r1: vec4<f32>,
+    output2working_r2: vec4<f32>,
+    working2output_r0: vec4<f32>,
+    working2output_r1: vec4<f32>,
+    working2output_r2: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -96,6 +104,71 @@ fn reinhard_knee(d: f32, threshold: f32, limit: f32, power: f32) -> f32 {
     let x = (d - threshold) / scale;
     let y = x / pow(1.0 + pow(x, power), 1.0 / power);
     return threshold + scale * y;
+}
+
+fn bhs_u4_unroll(v: f32) -> f32 {
+    if v <= 0.0 { return v * 1.3333333; }
+    if v >= 1.0 { return 28.0 + (v - 1.0) * 588.0; }
+    return 1.4 * v / (1.05 - v);
+}
+
+fn bhs_u4_roll(v: f32) -> f32 {
+    if v <= 0.0 { return v * 0.75; }
+    if v >= 28.0 { return 1.0 + (v - 28.0) / 588.0; }
+    return 1.05 * v / (v + 1.4);
+}
+
+fn bhs_u4_curve(d: f32, threshold: f32, reach: f32) -> f32 {
+    if d < threshold { return d; }
+    let power = 1.2;
+    let scale = (reach - threshold) / (pow(pow((1.0 - threshold) / (reach - threshold), -power) - 1.0, 1.0 / power));
+    let nd = (d - threshold) / scale;
+    return threshold + scale * nd / pow(1.0 + pow(nd, power), 1.0 / power);
+}
+
+fn compress_bhs_u4(rgb: vec3<f32>) -> vec3<f32> {
+    if params.u4_controls.x == 0.0 { return rgb; }
+    let output2working = mv(params.output2working_r0.xyz, params.output2working_r1.xyz, params.output2working_r2.xyz, rgb);
+    var rec709 = output2working;
+    if params.u4_flags.x == 1u {
+        rec709 = mv(vec3<f32>(1.89861490, -0.79217618, -0.10643872), vec3<f32>(-0.16894879, 1.48897575, -0.32002697), vec3<f32>(-0.12153916, -0.31567585, 1.43721501), output2working);
+    } else if params.u4_flags.x == 2u {
+        rec709 = mv(vec3<f32>(1.70505099, -0.62179212, -0.08325887), vec3<f32>(-0.13025642, 1.14080474, -0.01054832), vec3<f32>(-0.02400336, -0.12896898, 1.15297233), output2working);
+    }
+    var source = rec709;
+    if params.u4_flags.x == 0u {
+        source = vec3<f32>(bhs_u4_unroll(source.x), bhs_u4_unroll(source.y), bhs_u4_unroll(source.z));
+    }
+    let peak = max(source.x, max(source.y, source.z));
+    var compressed = source;
+    if peak > 1.0e-6 {
+        let d = (vec3<f32>(peak) - source) / peak;
+        let mapped = vec3<f32>(bhs_u4_curve(d.x, params.u4_controls.y, params.u4_controls.z), bhs_u4_curve(d.y, params.u4_controls.y, params.u4_controls.z), bhs_u4_curve(d.z, params.u4_controls.y, params.u4_controls.z));
+        compressed = source + (vec3<f32>(peak) - mapped * peak - source) * params.u4_controls.x;
+    }
+    if params.u4_flags.y != 0u {
+        let moved = dot(abs(compressed - source), vec3<f32>(1.0));
+        if moved > 0.002 * max(peak, 0.01) {
+            var marker = vec3<f32>(bhs_u4_unroll(pow(0.92, 2.4)), bhs_u4_unroll(pow(0.12, 2.4)), bhs_u4_unroll(pow(0.80, 2.4)));
+            if params.u4_flags.x == 0u {
+                marker = vec3<f32>(bhs_u4_roll(marker.x), bhs_u4_roll(marker.y), bhs_u4_roll(marker.z));
+            } else if params.u4_flags.x == 1u {
+                marker = mv(vec3<f32>(0.56276746, 0.32351659, 0.11371596), vec3<f32>(0.07775464, 0.74957735, 0.17266802), vec3<f32>(0.06466920, 0.19199869, 0.74333211), marker);
+            } else {
+                marker = mv(vec3<f32>(0.61309740, 0.33952315, 0.04737945), vec3<f32>(0.07019372, 0.91635388, 0.01345240), vec3<f32>(0.02061559, 0.10956977, 0.86981463), marker);
+            }
+            return mv(params.working2output_r0.xyz, params.working2output_r1.xyz, params.working2output_r2.xyz, marker);
+        }
+    }
+    var working = compressed;
+    if params.u4_flags.x == 0u {
+        working = vec3<f32>(bhs_u4_roll(working.x), bhs_u4_roll(working.y), bhs_u4_roll(working.z));
+    } else if params.u4_flags.x == 1u {
+        working = mv(vec3<f32>(0.56276746, 0.32351659, 0.11371596), vec3<f32>(0.07775464, 0.74957735, 0.17266802), vec3<f32>(0.06466920, 0.19199869, 0.74333211), compressed);
+    } else {
+        working = mv(vec3<f32>(0.61309740, 0.33952315, 0.04737945), vec3<f32>(0.07019372, 0.91635388, 0.01345240), vec3<f32>(0.02061559, 0.10956977, 0.86981463), compressed);
+    }
+    return mv(params.working2output_r0.xyz, params.working2output_r1.xyz, params.working2output_r2.xyz, working);
 }
 
 fn xyz_to_oklab(xyz: vec3<f32>) -> vec3<f32> {
@@ -320,7 +393,9 @@ fn main(
     let base = pixel_idx * 3u;
     let rgb = vec3<f32>(img[base], img[base + 1u], img[base + 2u]);
     var out: vec3<f32>;
-    if params.mode == 0u {
+    if params.mode == 4u {
+        out = compress_bhs_u4(rgb);
+    } else if params.mode == 0u {
         out = compress_aces_rgc(rgb);
     } else {
         out = compress_perceptual(rgb);

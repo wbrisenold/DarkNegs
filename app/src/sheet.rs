@@ -1,7 +1,7 @@
 //! The sheet the photograph lies on in the viewer and the inks the canvas
-//! draws with on it (`ViewerSheet.swift`, design/proposals/r27-sheets.html;
+//! draws with on it (design/proposals/r27-sheets.html;
 //! ported from `windows/src/ui/sheet.rs`), and the light under a print whose
-//! edge sinks into the sheet (`LightTable.swift`, r24 idea 3). Chosen in
+//! edge sinks into sheet (r24 idea 3). Chosen in
 //! Settings › Viewer and View › Viewer Sheet.
 //!
 //! The title band, the inspector, the strip and Settings follow the theme;
@@ -77,13 +77,13 @@ impl ViewerSheet {
             Self::Theme => tokens.hex.bg,
             Self::Darkroom => theme::DARKROOM.hex.bg,
             Self::Black => 0x000000,
-            // Lightroom's and Photoshop's Dark Gray, about.
+            // Dark gray panel tone, about.
             Self::Charcoal => 0x242424,
-            // 22% in Lightroom's readout.
+            // 22% in readout.
             Self::Grey22 => 0x383838,
             // The 18% grey card, L* 50: ISO 3664's surround for judging prints.
             Self::MiddleGrey => 0x777777,
-            // Lightroom's Light Gray, about.
+            // Light gray panel tone, about.
             Self::LightGrey => 0xb4b4b4,
             Self::Paper => theme::DARKROOM.hex.paper,
         }

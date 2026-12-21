@@ -1,4 +1,4 @@
-//! Duplicate and scene grouping, translated from `OpenPhotoCull`
+//! Duplicate and scene grouping for Negs culling.
 //! `find_duplicate_groups` and `find_scene_groups`.
 //!
 //! Hash-only and timestamp-only: no image decode, so threshold changes are
@@ -141,13 +141,18 @@ mod tests {
     use super::*;
 
     fn entry(index: usize, timestamp: i64, byte: u8) -> DupEntry {
-        DupEntry { index, timestamp, phash: Some(vec![byte; 32]) }
+        DupEntry {
+            index,
+            timestamp,
+            phash: Some(vec![byte; 32]),
+        }
     }
 
     #[test]
     fn identical_hashes_within_the_window_group() {
         let entries = [entry(0, 100, 0), entry(1, 103, 0), entry(2, 200, 0)];
-        let groups = find_duplicate_groups(&entries, DUPLICATE_WINDOW_SECS, DUPLICATE_HASH_DISTANCE);
+        let groups =
+            find_duplicate_groups(&entries, DUPLICATE_WINDOW_SECS, DUPLICATE_HASH_DISTANCE);
         assert_eq!(groups.get(&0), groups.get(&1));
         assert!(!groups.contains_key(&2));
     }
@@ -164,9 +169,21 @@ mod tests {
         let b = vec![0b0000_0111u8; 32];
         let c = vec![0b0011_1111u8; 32];
         let entries = [
-            DupEntry { index: 0, timestamp: 0, phash: Some(a) },
-            DupEntry { index: 1, timestamp: 1, phash: Some(b) },
-            DupEntry { index: 2, timestamp: 2, phash: Some(c) },
+            DupEntry {
+                index: 0,
+                timestamp: 0,
+                phash: Some(a),
+            },
+            DupEntry {
+                index: 1,
+                timestamp: 1,
+                phash: Some(b),
+            },
+            DupEntry {
+                index: 2,
+                timestamp: 2,
+                phash: Some(c),
+            },
         ];
         let groups = find_duplicate_groups(&entries, 5, 10);
         assert_eq!(groups.get(&0), groups.get(&1));
@@ -175,7 +192,12 @@ mod tests {
 
     #[test]
     fn scenes_split_at_the_window() {
-        let entries = [entry(0, 0, 0), entry(1, 10, 0), entry(2, 100, 0), entry(3, 120, 0)];
+        let entries = [
+            entry(0, 0, 0),
+            entry(1, 10, 0),
+            entry(2, 100, 0),
+            entry(3, 120, 0),
+        ];
         let scenes = find_scene_groups(&entries, 60);
         assert_eq!(scenes.get(&0), scenes.get(&1));
         assert_eq!(scenes.get(&2), scenes.get(&3));

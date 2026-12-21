@@ -24,7 +24,9 @@ pub fn to_json(value: &Value) -> Json {
         Value::Number(n) => Json::Number(n.as_f64().unwrap_or(0.0)),
         Value::String(s) => Json::String(s.clone()),
         Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
-        Value::Object(map) => Json::Object(map.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
+        Value::Object(map) => {
+            Json::Object(map.iter().map(|(k, v)| (k.clone(), to_json(v))).collect())
+        }
     }
 }
 
@@ -35,23 +37,40 @@ pub fn to_value(json: &Json) -> Value {
     match json {
         Json::Null => Value::Null,
         Json::Bool(b) => Value::Bool(*b),
-        Json::Number(n) if *n == 0.0 && n.is_sign_negative() => serde_json::Number::from_f64(*n).map_or(Value::Null, Value::Number),
+        Json::Number(n) if *n == 0.0 && n.is_sign_negative() => {
+            serde_json::Number::from_f64(*n).map_or(Value::Null, Value::Number)
+        }
         Json::Number(n) => json::num(*n),
         Json::String(s) => Value::String(s.clone()),
         Json::Array(items) => Value::Array(items.iter().map(to_value).collect()),
-        Json::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), to_value(v))).collect::<Map<String, Value>>()),
+        Json::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), to_value(v)))
+                .collect::<Map<String, Value>>(),
+        ),
     }
 }
 
 /// The editor's state as the library keeps it.
 pub fn to_library(win: &EditState) -> negs_library::EditState {
-    let roll = win.roll.as_ref().map(|r| negs_library::Roll { id: r.id.clone(), magenta: r.magenta, yellow: r.yellow, paper: r.paper.clone() });
-    let brightness_match = win.brightness_match.as_ref().map(|m| negs_library::BrightnessMatch {
-        ev: m.ev,
-        highlight_limited: m.highlight_limited,
-        // Solved for these very edits: the inputs it was solved for are current.
-        solved: m.ev.is_some() && m.inputs.as_ref().is_some_and(|inputs| json::same(inputs, &state::match_inputs(win))),
+    let roll = win.roll.as_ref().map(|r| negs_library::Roll {
+        id: r.id.clone(),
+        magenta: r.magenta,
+        yellow: r.yellow,
+        paper: r.paper.clone(),
     });
+    let brightness_match = win
+        .brightness_match
+        .as_ref()
+        .map(|m| negs_library::BrightnessMatch {
+            ev: m.ev,
+            highlight_limited: m.highlight_limited,
+            // Solved for these very edits: the inputs it was solved for are current.
+            solved: m.ev.is_some()
+                && m.inputs
+                    .as_ref()
+                    .is_some_and(|inputs| json::same(inputs, &state::match_inputs(win))),
+        });
     negs_library::EditState {
         film: win.film.clone(),
         paper: win.paper.clone(),
@@ -60,13 +79,16 @@ pub fn to_library(win: &EditState) -> negs_library::EditState {
         border: to_json(&serde_json::to_value(win.border).unwrap_or(Value::Null)),
         brightness_match,
         roll,
-        retouch: win.retouch.as_ref().map(to_json),
+        retouch: None,
     }
 }
 
 /// The library's state as the editor shows it. `limit_preview` is the
 /// preference, not an edit.
-pub fn from_library(edits: &negs_library::EditState, limit_preview: bool) -> Result<EditState, String> {
+pub fn from_library(
+    edits: &negs_library::EditState,
+    limit_preview: bool,
+) -> Result<EditState, String> {
     let crop = serde_json::from_value(to_value(&edits.crop)).map_err(|e| format!("crop: {e}"))?;
     let border = serde_json::from_value(to_value(&edits.border)).map_err(|e| format!("border: {e}"))?;
     let mut win = EditState {
@@ -77,12 +99,21 @@ pub fn from_library(edits: &negs_library::EditState, limit_preview: bool) -> Res
         border,
         crop,
         brightness_match: None,
-        roll: edits.roll.as_ref().map(|r| state::Roll { id: r.id.clone(), magenta: r.magenta, yellow: r.yellow, paper: r.paper.clone() }),
-        retouch: edits.retouch.as_ref().map(to_value),
+        roll: edits.roll.as_ref().map(|r| state::Roll {
+            id: r.id.clone(),
+            magenta: r.magenta,
+            yellow: r.yellow,
+            paper: r.paper.clone(),
+        }),
+        retouch: None,
     };
     if let Some(found) = &edits.brightness_match {
         let inputs = (found.solved && found.ev.is_some()).then(|| state::match_inputs(&win));
-        win.brightness_match = Some(state::BrightnessMatch { ev: found.ev, inputs, highlight_limited: found.highlight_limited });
+        win.brightness_match = Some(state::BrightnessMatch {
+            ev: found.ev,
+            inputs,
+            highlight_limited: found.highlight_limited,
+        });
     }
     Ok(win)
 }
@@ -118,10 +149,33 @@ pub fn edit_defaults(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{from_library, to_library};
+    use crate::state::EditState;
+    use serde_json::json;
+
+    #[test]
+    fn library_mapping_drops_legacy_retouch_values() {
+        let mut state = EditState::default();
+        state.retouch = Some(json!({"engine": {"skin": {"smooth": 0.5}}}));
+        let mut stored = to_library(&state);
+        assert!(stored.retouch.is_none());
+        stored.retouch =
+            Some(negs_library::Json::parse(br#"{"engine":{"skin":{"smooth":0.5}}}"#).unwrap());
+        let restored = from_library(&stored, false).unwrap();
+        assert!(restored.retouch.is_none());
+    }
+}
+
 /// Settings › New photographs' film and paper (`newPhotoFilm`): the chosen
 /// stock, else the newest defaults table's, else the catalog's first. Before
 /// the catalog nothing can be checked, and the choice or the table's stands.
-pub fn new_photo_stocks(chosen: (Option<&str>, Option<&str>), table: (&str, &str), stocks: &[Stock]) -> (String, String) {
+pub fn new_photo_stocks(
+    chosen: (Option<&str>, Option<&str>),
+    table: (&str, &str),
+    stocks: &[Stock],
+) -> (String, String) {
     let pick = |chosen: Option<&str>, tabled: &str, paper: bool| -> String {
         let known = |id: &str| stocks.iter().any(|s| s.paper == paper && s.id == id);
         if !stocks.is_empty() {
@@ -135,7 +189,10 @@ pub fn new_photo_stocks(chosen: (Option<&str>, Option<&str>), table: (&str, &str
         }
         chosen.unwrap_or(tabled).to_string()
     };
-    (pick(chosen.0, table.0, false), pick(chosen.1, table.1, true))
+    (
+        pick(chosen.0, table.0, false),
+        pick(chosen.1, table.1, true),
+    )
 }
 
 /// The library's settings, kept with the app's preferences under the Mac's
@@ -170,6 +227,12 @@ pub struct LibraryPreferences {
     /// `negs.cull.settings`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cull_settings: Option<Value>,
+    /// Pick Top per Scene: percent per scene (1..=100), default 25.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cull_top_percent: Option<f64>,
+    /// Pick Top per Scene: count per scene; overrides percent when set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cull_top_count: Option<usize>,
 }
 
 impl LibraryPreferences {
@@ -219,6 +282,7 @@ pub enum LibraryKey {
     Raise,
     Lower,
     Pick,
+    Maybe,
     Reject,
     Unflag,
 }
@@ -229,6 +293,7 @@ pub fn library_key(character: char) -> Option<LibraryKey> {
         ']' => LibraryKey::Raise,
         '[' => LibraryKey::Lower,
         'p' | 'P' => LibraryKey::Pick,
+        'm' | 'M' => LibraryKey::Maybe,
         'x' | 'X' => LibraryKey::Reject,
         'u' | 'U' => LibraryKey::Unflag,
         _ => return None,
@@ -244,9 +309,14 @@ pub enum Step {
     Edit(EditState),
     /// The open photograph before the action and after it (after advancing,
     /// say): undone at once, the view goes back too.
-    Library { before: Option<negs_library::Item>, after: Option<negs_library::Item> },
+    Library {
+        before: Option<negs_library::Item>,
+        after: Option<negs_library::Item>,
+    },
     /// Files the Library moved to the bin, each with where it went.
-    BrowseTrash { moved: Vec<(std::path::PathBuf, std::path::PathBuf)> },
+    BrowseTrash {
+        moved: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    },
 }
 
 impl Step {

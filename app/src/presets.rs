@@ -1,6 +1,6 @@
 //! Presets Sidebar (`PresetsState` + `render_presets`).
 //!
-//! The Presets pane as SwiftUI draws it (`PresetInspector.swift`): two columns
+//! Presets pane: two columns
 //! of square 3:2 pictures in the 22 pt gutters, the one applied last ringed in
 //! pencil; inline rename underlined in pencil with live `name::problem`
 //! validation, pointer drag-to-reorder, external `.json` file drag-and-drop,
@@ -618,7 +618,7 @@ pub fn render_presets(
     let tile_w = ((pane_w - 2.0 * SIDE_GUTTER - COLUMN_GAP) / 2.0).max(40.0);
     let picture_h = (tile_w * 2.0 / 3.0).round();
 
-    // While a tile is dragged the others make room as it goes (SwiftUI's
+    // While tile is dragged, others make room as it goes
     // drag order): shown in the order it would land in.
     let order: Vec<usize> = match &drag_state {
         Some(d) if d.from != d.over && d.from < files.len() && d.over < files.len() => {
@@ -991,7 +991,7 @@ fn render_preset_tile(
             .w_full()
             .font(name_font)
             .text_size(px(name_size))
-            // SwiftUI's caption is tight: baselines 14.7 then 13.4 apart.
+            // Caption is tight: baselines 14.7 then 13.4 apart.
             .line_height(px(17.0))
             .text_color(name_color)
             .map(one_line)
@@ -1160,7 +1160,7 @@ fn render_preset_tile(
         )
         .when_some(thumb_well, |el, well| el.child(well))
         // Over the picture, under the words (Light Table's highlighter
-        // multiplies in SwiftUI: the name stays dark on it).
+                // multiplies here: name stays dark on it).
         .when_some(ring, |el, ring| el.child(ring))
         .child(
             div()
@@ -1208,7 +1208,7 @@ fn render_empty_state(
                 .w_full()
                 .font(body_font)
                 .text_size(px(body_size))
-                // Measured on SwiftUI: 17.5 apart (its lineSpacing doesn't add here).
+                // Keep lines 17.5 apart; line spacing does not add here.
                 .line_height(px(body_size * 1.25))
                 .text_color(theme.dim)
                 .text_center()

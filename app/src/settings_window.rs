@@ -1,5 +1,5 @@
 //! Settings (⌘, / Ctrl+,): a window of its own, as on the Mac and Windows,
-//! with the same four pages (`windows/src/ui/settings.rs`, `Settings.swift`):
+//! with same four pages:
 //! Photographs, Speed, Upkeep and Look. It reads and changes the main
 //! window's `NegsApp` through its entity, and redraws when that changes.
 
@@ -11,8 +11,8 @@ use gpui::{
 };
 use negs_app::edits::Tab as InspectorTab;
 use negs_app::inspector_view;
-use negs_app::lightroom::Kind;
-use negs_app::state::FotufilmFilms;
+use negs_app::handoff::Kind;
+use negs_app::state::{self, FotufilmFilms, Section};
 use negs_app::theme::ThemeName;
 
 use crate::NegsApp;
@@ -368,7 +368,7 @@ pub struct SettingsView {
     app: Entity<NegsApp>,
     focus: FocusHandle,
     open: Option<List>,
-    /// The bytes each Lightroom's sent copies take, once measured.
+    /// Bytes each external-open copy takes, once measured.
     sent: [Option<u64>; 2],
     deleting: bool,
     /// The thumbnail cache's bytes, once measured, and while it empties.
@@ -379,6 +379,7 @@ pub struct SettingsView {
     /// The Inspector Layout editor, open over the page: the tab whose
     /// sections it lists.
     arranging: Option<InspectorTab>,
+    moving_panel: Option<usize>,
     /// Key of the model download in progress, if any.
     model_downloading: Option<String>,
     /// Result line shown under the model cards.
@@ -398,6 +399,7 @@ impl SettingsView {
             emptying: false,
             measured: 0.0,
             arranging: None,
+            moving_panel: None,
             model_downloading: None,
             model_status: None,
         };
@@ -439,7 +441,7 @@ impl SettingsView {
     fn measure_sent(&mut self, cx: &mut Context<Self>) {
         let task = cx
             .background_executor()
-            .spawn(async { Kind::ALL.map(|k| negs_app::lightroom::size_of(&k.folder())) });
+            .spawn(async { Kind::ALL.map(|k| negs_app::handoff::size_of(&k.folder())) });
         cx.spawn(async move |this, cx| {
             let sizes = task.await;
             let _ = this.update(cx, |view, cx| {
@@ -493,7 +495,7 @@ impl SettingsView {
         .detach();
     }
 
-    /// Settings › Lightroom shows a kind that's installed, or has copies left.
+    /// Settings › external-open section shows installed kinds or remaining copies.
     fn lightroom_shown(&self, kinds: &[Kind], kind: Kind) -> bool {
         kinds.contains(&kind) || self.sent[kind as usize].is_some_and(|b| b > 0)
     }
@@ -513,6 +515,23 @@ impl SettingsView {
         });
     }
 
+    fn move_panel(&mut self, index: usize, tab: InspectorTab, cx: &mut Context<Self>) {
+        let Some(group) = state::ADJUSTMENT_GROUPS.get(index) else { return };
+        let title = group.title;
+        let default = panel_default_tab(group.section);
+        self.change(cx, move |app, _| {
+            app.model.prefs.inspector_panel_tabs = inspector_view::storing_panel_tab(
+                &app.model.prefs.inspector_panel_tabs,
+                title,
+                tab,
+                default,
+            );
+            app.model.prefs.save();
+            app.model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+        });
+        self.moving_panel = None;
+    }
+
     /// Settings › Look › Arrange… (`InspectorLayoutEditor`): the inspector's
     /// tabs and, per tab, its sections, over the page. Done closes it.
     fn arrange_editor(
@@ -520,6 +539,8 @@ impl SettingsView {
         chosen: InspectorTab,
         tab_order: &str,
         block_order: &str,
+        panel_tabs: &str,
+        moving_panel: Option<usize>,
         theme: &crate::theme_gpui::GpuiTheme,
         window: &Window,
         cx: &mut Context<Self>,
@@ -553,6 +574,7 @@ impl SettingsView {
                 cx,
                 |view: &mut SettingsView, _w, cx| {
                     view.arranging = None;
+                    view.moving_panel = None;
                     cx.notify();
                 },
             ));
@@ -610,6 +632,48 @@ impl SettingsView {
                 move |view, cx| view.step_block(i, 1, cx),
             ));
         }
+        list = list.child(section("Panels", false, theme, window));
+        for (index, group) in state::ADJUSTMENT_GROUPS.iter().enumerate() {
+            let current = inspector_view::panel_tab(panel_tabs, group.title, panel_default_tab(group.section));
+            let open = moving_panel == Some(index);
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(ROW_HEIGHT))
+                    .px(px(GUTTER))
+                    .child(row_label(group.title, false, theme).flex_1())
+                    .child(render_outlined_button(
+                        format!("panel-destination-{index}"),
+                        current.title(),
+                        true,
+                        Some("Move this panel to another tab".into()),
+                        theme,
+                        cx,
+                        move |view: &mut SettingsView, _w, cx| {
+                            view.moving_panel = if open { None } else { Some(index) };
+                            cx.notify();
+                        },
+                    )),
+            );
+            if open {
+                let mut choices = div().flex().flex_wrap().gap(px(5.0)).px(px(GUTTER)).pb(px(6.0));
+                for tab in InspectorTab::ALL {
+                    let enabled = tab != current;
+                    choices = choices.child(render_outlined_button(
+                        format!("panel-tab-{index}-{}", tab.title()),
+                        tab.title(),
+                        enabled,
+                        None,
+                        theme,
+                        cx,
+                        move |view: &mut SettingsView, _w, cx| view.move_panel(index, tab, cx),
+                    ));
+                }
+                list = list.child(choices);
+            }
+        }
         list = list.child(hint(
             &format!(
                 "Sections scroll in this order inside {}, which has {}.",
@@ -624,7 +688,7 @@ impl SettingsView {
             render_outlined_button(
                 "settings-arrange-reset",
                 "Reset Order",
-                !(tab_order.is_empty() && block_order.is_empty()),
+                !(tab_order.is_empty() && block_order.is_empty() && panel_tabs.is_empty()),
                 None,
                 theme,
                 cx,
@@ -632,6 +696,7 @@ impl SettingsView {
                     view.change(cx, |app, _| {
                         app.model.prefs.inspector_tab_order.clear();
                         app.model.prefs.inspector_block_order.clear();
+                    app.model.prefs.inspector_panel_tabs.clear();
                         app.model.prefs.save();
                         app.model.dirty |=
                             negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
@@ -697,7 +762,7 @@ impl SettingsView {
             cx.notify();
             let task = cx
                 .background_executor()
-                .spawn(async move { negs_app::lightroom::delete_sent(&kind.folder()) });
+                .spawn(async move { negs_app::handoff::delete_sent(&kind.folder()) });
             cx.spawn(async move |this, cx| {
                 task.await;
                 let _ = this.update(cx, |view, cx| {
@@ -896,15 +961,16 @@ impl Render for SettingsView {
         // The Arrange… editor reads copies of its orders, so the page below
         // keeps its borrow of the app.
         let sheet = self.arranging.map(|chosen| {
-            let (tab_order, block_order, theme) = {
+            let (tab_order, block_order, panel_tabs, theme) = {
                 let app = self.app.read(cx);
                 (
                     app.model.prefs.inspector_tab_order.clone(),
                     app.model.prefs.inspector_block_order.clone(),
+                    app.model.prefs.inspector_panel_tabs.clone(),
                     app.theme.clone(),
                 )
             };
-            self.arrange_editor(chosen, &tab_order, &block_order, &theme, window, cx)
+            self.arrange_editor(chosen, &tab_order, &block_order, &panel_tabs, self.moving_panel, &theme, window, cx)
         });
         let app = self.app.read(cx);
         let theme = app.theme.clone();
@@ -946,7 +1012,7 @@ impl Render for SettingsView {
             .child(close_button);
 
         // The tabs: the inspector's serif words, the pencil under the chosen one.
-        // 5 over them, not SwiftUI's 8: GPUI's taller line puts the words 3 lower.
+        // 5 over them: GPUI's taller line puts words 3 lower.
         let mut tabs = div()
             .flex()
             .items_baseline()
@@ -1552,7 +1618,7 @@ impl Render for SettingsView {
                                         div()
                                             .font(name_font)
                                             .text_size(px(name_size))
-                                            // SwiftUI's line, not GPUI's 1.618.
+                                            // Use line spacing below GPUI's 1.618.
                                             .line_height(px(name_size * 1.25))
                                             .text_color(if on { paper } else { dim })
                                             .when(!on, |d| d.group_hover(group, move |s| s.text_color(label)))
@@ -1665,6 +1731,14 @@ fn step_block(model: &mut negs_app::model::Model, tab: InspectorTab, index: usiz
     model.prefs.inspector_block_order = stored;
     model.prefs.save();
     model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+}
+
+fn panel_default_tab(section: Section) -> InspectorTab {
+    match section {
+        Section::Light => InspectorTab::Light,
+        Section::Scan => InspectorTab::Color,
+        Section::Camera | Section::Film | Section::Print => InspectorTab::Film,
+    }
 }
 
 /// One item in the Arrange… lists: its name and a step up or down

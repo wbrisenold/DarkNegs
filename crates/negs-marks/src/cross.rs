@@ -1,4 +1,4 @@
-//! Reject's cross (round 14, `r14-reject.html`; RejectCross.swift): one of two
+//! Reject's cross (round 14, `r14-reject.html`): one of two
 //! hand-drawn crosses, chosen from the file name, with its own bow, wobble,
 //! weight and retrace.
 //!
@@ -249,7 +249,7 @@ mod tests {
 
     type Photo = (&'static str, u32, [f64; 2], &'static [(f64, f64)], &'static [f64]);
 
-    /// From RejectCrossTests.swift: page script on `mixed(200, 140, name)`:
+    /// `mixed(200, 140, name)`:
     /// hash, first two random numbers, each stroke's start and opacity.
     const FROM_THE_PAGE: &[Photo] = &[
         ("DSC_6435.NEF", 2_972_515_683, [0.212_829_355, 0.331_041_164], &[(24.84, 19.71), (173.45, 18.11)], &[0.9, 0.8]),

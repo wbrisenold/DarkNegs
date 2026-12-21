@@ -227,6 +227,7 @@ pub struct MaskStroke {
 struct OverlayKey {
     picture_id: u64,
     revision: u64,
+    raster_revision: u64,
     mode: String,
 }
 
@@ -761,6 +762,7 @@ impl CanvasState {
         let key = OverlayKey {
             picture_id: model.image.as_ref().map_or(0, |picture| picture.id),
             revision: model.revision(),
+            raster_revision: model.overlay_revision(),
             mode: model.prefs.overlay_mode.clone(),
         };
         if let Some((cached, overlay)) = &self.diagnostic_overlay
@@ -2088,7 +2090,7 @@ pub fn render_canvas(
                                 );
                             }
                             if mac_wipe {
-                                // Mac wipe (`NegsApp.swift:552`): 28 pt black
+                                // Canvas wipe: 28 pt black
                                 // capsule through the band, 2 pt white line inside.
                                 let capsule = Bounds {
                                     origin: point(div_x - px(14.0), px(band.y as f32)),
@@ -2174,7 +2176,7 @@ pub fn render_canvas(
                             }
                         }
                         // Couldn't develop: the last develop all but gone under
-                        // the sheet (SwiftUI greys it at 0.12).
+                        // the sheet (gray at 0.12).
                         if scene.failed && !hide_photo {
                             window.paint_quad(fill(photo_bounds, hex_alpha(scene.ink.sheet, 0.88)));
                         }
@@ -2381,7 +2383,11 @@ pub fn render_canvas(
                     )
                     .with_animation(
                         ("develop-fade", id),
-                        Animation::new(Duration::from_millis(DEVELOP_FADE_MS))
+                        Animation::new(Duration::from_millis(if crate::motion::reduced() {
+                            0
+                        } else {
+                            DEVELOP_FADE_MS
+                        }))
                             .with_easing(ease_out_quint()),
                         |el, k| el.opacity(1.0 - k),
                     ),
@@ -2964,7 +2970,7 @@ fn render_compare(app: &mut NegsApp, ink: SheetInk, cx: &mut Context<NegsApp>) -
         .child(view)
 }
 
-/// The canvas column with nothing open (`SmallStates.swift`): the trim
+/// The canvas column with nothing open: trim
 /// marks where the print will go, "Open a photograph" with Open the word
 /// to click, a line about the app, where to drop a file, and the recent
 /// photographs where the label goes.
@@ -3187,6 +3193,21 @@ fn canvas_probe(entity: gpui::Entity<NegsApp>) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_overlay_cache_tracks_new_raster() {
+        let key = OverlayKey {
+            picture_id: 1,
+            revision: 2,
+            raster_revision: 3,
+            mode: "u2Gamut".into(),
+        };
+        let updated = OverlayKey {
+            raster_revision: 4,
+            ..key.clone()
+        };
+        assert_ne!(key, updated);
+    }
 
     #[test]
     fn fitting_never_enlarges_past_one_to_one_and_leaves_the_bands() {

@@ -189,19 +189,6 @@ fn estimate_base(app: &NegsApp, engine: ExportEngine, social: bool) -> f64 {
     base + if social { 0.4 } else { 0.0 }
 }
 
-/// A full-size retouch pass, with the first model load. A photograph that
-/// has exported before uses its measured time instead.
-const RETOUCH_SECONDS: f64 = 45.0;
-
-fn retouch_seconds(app: &NegsApp, target: &negs_library::Item) -> f64 {
-    let open = app.model.library_item().as_ref() == Some(target);
-    if open && app.model.state.retouch_look().is_some() {
-        RETOUCH_SECONDS
-    } else {
-        0.0
-    }
-}
-
 /// A size tile: title and pixels, no decorative frame icon.
 fn size_card(
     id: SharedString,
@@ -321,7 +308,7 @@ pub(super) fn queue_section(
         let seconds = app
             .model
             .batch_time(&target.photo)
-            .unwrap_or(fallback + retouch_seconds(app, target));
+            .unwrap_or(fallback);
         total += seconds;
         let time = format!("~{}", crate::batch_view::duration(seconds));
         let open_path = target.photo.clone();
@@ -933,16 +920,10 @@ pub(super) fn progress(
         if item.status != negs_app::batch::Status::Waiting {
             continue;
         }
-        let retouch = item
-            .state
-            .retouch_look()
-            .is_some()
-            .then_some(RETOUCH_SECONDS)
-            .unwrap_or(0.0);
         let estimate = app
             .model
             .batch_time(&item.photo)
-            .unwrap_or(fallback + retouch);
+            .unwrap_or(fallback);
         left += if run.current == Some(index) {
             (estimate - elapsed).max(0.0)
         } else {
@@ -1036,16 +1017,10 @@ pub(super) fn progress(
             negs_app::batch::Status::Failed => ("failed".to_string(), dim),
             negs_app::batch::Status::Skipped => ("skipped".to_string(), dim),
             negs_app::batch::Status::Waiting => {
-                let retouch = item
-                    .state
-                    .retouch_look()
-                    .is_some()
-                    .then_some(RETOUCH_SECONDS)
-                    .unwrap_or(0.0);
                 let estimate = app
                     .model
                     .batch_time(&item.photo)
-                    .unwrap_or(fallback + retouch);
+                    .unwrap_or(fallback);
                 let seconds = if run.current == Some(index) {
                     (estimate - elapsed).max(0.0)
                 } else {

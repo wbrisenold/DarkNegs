@@ -45,7 +45,10 @@ fn build_lut_grid(steps: usize, data_min: [f64; 3], data_max: [f64; 3]) -> Image
 /// tetrahedrally against that LUT. Bit-parity with Python's
 /// `_lut_service.spectral_compute_enlarger(use_lut=True)` path
 /// (experimental's default `apply_lut_3d(method='tetrahedral')`).
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 fn print_spectral_via_lut(
     cmy_film: ImageBuf,
     channel_density: &[[f64; 3]],
@@ -147,7 +150,10 @@ fn enlarger_lut_bounds(film: &Profile, params: &RuntimeParams) -> ([f64; 3], [f6
 /// `print_exposure` before the outer 1e-10 is added). The discrepancy
 /// is on the order of 1e-8 in log-space and is the seed of the print
 /// stage's remaining parity drift.
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 pub fn expose_calibrated(
     cmy_film: ImageBuf,
     film: &Profile,
@@ -333,7 +339,10 @@ pub fn develop(
 }
 
 /// Full printing stage with pre-calibrated enlarger.
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 pub fn process_with_calibration(
     cmy_film: ImageBuf,
     film: &Profile,

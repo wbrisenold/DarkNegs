@@ -18,13 +18,13 @@ const NEWSREADER_700: &[u8] = include_bytes!("../fonts/Newsreader-Negs-700.ttf")
 pub(crate) const NEWSREADER_ITALIC_400: &[u8] = include_bytes!("../fonts/Newsreader-Negs-Italic-400.ttf");
 const NEWSREADER_ITALIC_700: &[u8] = include_bytes!("../fonts/Newsreader-Negs-Italic-700.ttf");
 // The same weights cut at `opsz` 21 (fontTools' instancer) for the large
-// words: SwiftUI sets `opsz` to the size, and the 16 pt cut set at 21 pt
-// came out ~7% wider than SwiftUI's tabs (L41).
+// words: optical sizing follows text size; 16 pt cut at 21 pt
+// came out ~7% wider than tabs (L41).
 const NEWSREADER_500_DISPLAY: &[u8] = include_bytes!("../fonts/Newsreader-Negs-500-Display.ttf");
 const NEWSREADER_600_DISPLAY: &[u8] = include_bytes!("../fonts/Newsreader-Negs-600-Display.ttf");
 const NEWSREADER_700_DISPLAY: &[u8] = include_bytes!("../fonts/Newsreader-Negs-700-Display.ttf");
 // Regular and italic 400 cut at `opsz` 13 and 14.5 for the small words:
-// the 16 pt cut set hints at 13 pt ~8% narrower than SwiftUI's (L45).
+// the 16 pt cut hints at 13 pt ~8% narrower than tabs (L45).
 const NEWSREADER_400_SMALL13: &[u8] = include_bytes!("../fonts/Newsreader-Negs-400-Small13.ttf");
 const NEWSREADER_ITALIC_400_SMALL13: &[u8] = include_bytes!("../fonts/Newsreader-Negs-Italic-400-Small13.ttf");
 const NEWSREADER_400_SMALL14: &[u8] = include_bytes!("../fonts/Newsreader-Negs-400-Small14.ttf");
@@ -52,7 +52,7 @@ pub const SMALL_BELOW: f32 = 15.25;
 
 /// The small cut for regular words (upright 400, or italic, which has no
 /// 500 or 600) under `SMALL_BELOW`: the nearer of `opsz` 13 and 14.5, so
-/// every size from 12 to 15 is within about 1.5% of SwiftUI's width.
+/// every size from 12 to 15 is within about 1.5% of target width.
 pub fn newsreader_small_family(size: f32, weight: f32, italic: bool) -> Option<&'static str> {
     let regular = if italic { weight < 650.0 } else { weight < 450.0 };
     if !regular || size >= SMALL_BELOW {

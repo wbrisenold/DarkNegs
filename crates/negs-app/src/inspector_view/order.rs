@@ -69,6 +69,30 @@ pub fn storing(order: &[&str], tab: Tab, stored: &str) -> String {
     kept.join("|")
 }
 
+/// The tab override for one named adjustment panel, or its schema tab.
+pub fn panel_tab(stored: &str, title: &str, default: Tab) -> Tab {
+    stored
+        .split('|')
+        .filter_map(|entry| entry.split_once('='))
+        .find(|(name, _)| name.eq_ignore_ascii_case(title))
+        .and_then(|(_, tab)| Tab::ALL.into_iter().find(|candidate| candidate.title().eq_ignore_ascii_case(tab)))
+        .unwrap_or(default)
+}
+
+/// Replaces one panel's destination. Default placements stay implicit.
+pub fn storing_panel_tab(stored: &str, title: &str, tab: Tab, default: Tab) -> String {
+    let mut entries: Vec<String> = stored
+        .split('|')
+        .filter_map(|entry| entry.split_once('='))
+        .filter(|(name, _)| !name.eq_ignore_ascii_case(title))
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    if tab != default {
+        entries.push(format!("{title}={}", tab.title()));
+    }
+    entries.join("|")
+}
+
 /// Row ids in the order they draw: `schema`, with `tab`'s sections in their
 /// stored order and every other row where it was. Ids stay schema ids, so a
 /// row's commands never move.
@@ -172,6 +196,14 @@ mod tests {
         // Storing again for the same tab does not duplicate its entry.
         let again = storing(&[film[1], film[0]], Tab::Film, &both);
         assert_eq!(entries(&again).filter(|(name, _)| name.eq_ignore_ascii_case("Film")).count(), 1);
+    }
+
+    #[test]
+    fn panel_tab_overrides_round_trip_and_default_removes_override() {
+        let moved = storing_panel_tab("", "Exposure & Balance", Tab::Film, Tab::Light);
+        assert_eq!(panel_tab(&moved, "Exposure & Balance", Tab::Light), Tab::Film);
+        assert_eq!(storing_panel_tab(&moved, "Exposure & Balance", Tab::Light, Tab::Light), "");
+        assert_eq!(panel_tab("Unknown=Export", "Exposure & Balance", Tab::Light), Tab::Light);
     }
 
     #[test]

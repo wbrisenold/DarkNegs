@@ -7,7 +7,10 @@
 //!
 //! cargo run --release -p spektrafilm-io --example `film35_borders` [-- `DATA_DIR` [`PX_PER_MM`]]
 
-#![expect(clippy::print_stderr, reason = "border example prints progress to stderr")]
+#![expect(
+    clippy::print_stderr,
+    reason = "border example prints progress to stderr"
+)]
 
 use std::fs::{self, File};
 use std::io::BufWriter;

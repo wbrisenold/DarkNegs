@@ -25,14 +25,14 @@ const HELPER_EXE: &str = "spektrafilm-native.exe";
 const HELPER_EXE: &str = "spektrafilm-native";
 
 #[cfg(windows)]
-const EXPORTER_EXE: &str = "spektrafilm-f64.exe";
+const EXPORTER_EXE: &str = "spektrafilm-native.exe";
 #[cfg(not(windows))]
-const EXPORTER_EXE: &str = "spektrafilm-f64";
+const EXPORTER_EXE: &str = "spektrafilm-native";
 
 #[cfg(windows)]
-const FAST_EXPORTER_EXE: &str = "spektrafilm.exe";
+const FAST_EXPORTER_EXE: &str = "spektrafilm-native.exe";
 #[cfg(not(windows))]
-const FAST_EXPORTER_EXE: &str = "spektrafilm";
+const FAST_EXPORTER_EXE: &str = "spektrafilm-native";
 
 #[derive(Clone, Debug)]
 pub struct EnginePaths {

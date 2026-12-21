@@ -22,7 +22,9 @@ pub struct CatalogDb {
 impl CatalogDb {
     /// Database stored at `path`.
     pub fn at(path: impl AsRef<Path>) -> Self {
-        Self { path: path.as_ref().to_path_buf() }
+        Self {
+            path: path.as_ref().to_path_buf(),
+        }
     }
 
     /// `$XDG_DATA_HOME/negs/catalog.duckdb`, else
@@ -30,7 +32,9 @@ impl CatalogDb {
     pub fn user_default() -> Self {
         let root = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
             .unwrap_or_else(|| PathBuf::from("."));
         Self::at(root.join("negs").join("catalog.duckdb"))
     }
@@ -50,7 +54,8 @@ impl CatalogDb {
             return Ok(None);
         }
         let conn = Connection::open(&self.path).map_err(|error| error.to_string())?;
-        conn.execute_batch(SCHEMA).map_err(|error| error.to_string())?;
+        conn.execute_batch(SCHEMA)
+            .map_err(|error| error.to_string())?;
         let mut album_stmt = conn
             .prepare("SELECT name FROM albums ORDER BY position")
             .map_err(|error| error.to_string())?;
@@ -75,16 +80,24 @@ impl CatalogDb {
                     .prepare("SELECT path FROM folder_photos WHERE album = ? AND folder = ? ORDER BY position")
                     .map_err(|error| error.to_string())?;
                 let photos: Vec<PathBuf> = photo_stmt
-                    .query_map(params![album.as_str(), folder.as_str()], |row| row.get::<_, String>(0))
+                    .query_map(params![album.as_str(), folder.as_str()], |row| {
+                        row.get::<_, String>(0)
+                    })
                     .map_err(|error| error.to_string())?
                     .collect::<Result<Vec<String>, _>>()
                     .map_err(|error| error.to_string())?
                     .into_iter()
                     .map(PathBuf::from)
                     .collect();
-                folders.push(Folder { name: folder, photos });
+                folders.push(Folder {
+                    name: folder,
+                    photos,
+                });
             }
-            albums.push(Album { name: album, folders });
+            albums.push(Album {
+                name: album,
+                folders,
+            });
         }
         Ok(Some(Catalog { albums }))
     }
@@ -99,7 +112,8 @@ impl CatalogDb {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let mut conn = Connection::open(&self.path).map_err(|error| error.to_string())?;
-        conn.execute_batch(SCHEMA).map_err(|error| error.to_string())?;
+        conn.execute_batch(SCHEMA)
+            .map_err(|error| error.to_string())?;
         let transaction = conn.transaction().map_err(|error| error.to_string())?;
         transaction
             .execute_batch("DELETE FROM folder_photos; DELETE FROM folders; DELETE FROM albums;")
@@ -108,14 +122,21 @@ impl CatalogDb {
             transaction
                 .execute(
                     "INSERT INTO albums (name, position) VALUES (?, ?)",
-                    params![album.name.clone(), i64::try_from(album_index).unwrap_or(i64::MAX)],
+                    params![
+                        album.name.clone(),
+                        i64::try_from(album_index).unwrap_or(i64::MAX)
+                    ],
                 )
                 .map_err(|error| error.to_string())?;
             for (folder_index, folder) in album.folders.iter().enumerate() {
                 transaction
                     .execute(
                         "INSERT INTO folders (album, name, position) VALUES (?, ?, ?)",
-                        params![album.name.clone(), folder.name.clone(), i64::try_from(folder_index).unwrap_or(i64::MAX)],
+                        params![
+                            album.name.clone(),
+                            folder.name.clone(),
+                            i64::try_from(folder_index).unwrap_or(i64::MAX)
+                        ],
                     )
                     .map_err(|error| error.to_string())?;
                 for (photo_index, photo) in folder.photos.iter().enumerate() {
@@ -153,7 +174,9 @@ mod tests {
         let scope = catalog.add_folder("Trip", "Day 1").unwrap();
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, b"x").unwrap();
-        catalog.add_photos(&scope, std::slice::from_ref(&photo)).unwrap();
+        catalog
+            .add_photos(&scope, std::slice::from_ref(&photo))
+            .unwrap();
         db.save(&catalog).unwrap();
         let loaded = db.load().unwrap().unwrap();
         assert_eq!(loaded, catalog);

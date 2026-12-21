@@ -38,7 +38,10 @@ fn main() -> Result<()> {
     let options: BorderOptions = serde_json::from_str(options)?;
     let ppm = std::fs::read(input).with_context(|| format!("reading {input}"))?;
     let (width, height, rgb) = read_ppm(&ppm)?;
-    let data_buf = rgb.iter().map(|&v| from_f32(f32::from(v) / 255.0)).collect();
+    let data_buf = rgb
+        .iter()
+        .map(|&v| from_f32(f32::from(v) / 255.0))
+        .collect();
     let image = ImageBuf::from_data(width, height, data_buf);
     let encoding = Encoding::new("sRGB", true);
     let mut out = add_border(&image, style, &options, film, encoding, Path::new(data))?;

@@ -11,12 +11,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use negs_library::{selection, Config, EditGroup, Filter, Flag, Item, Library, Note, Outcome, Selection};
+use negs_library::{
+    Config, EditGroup, Filter, Flag, Item, Library, Note, Outcome, Selection, selection,
+};
 
 use super::library_map::{self as map, LibraryKey, Step};
 use super::{Model, dirty, file_name};
-use crate::session::{EditorSession, same_path};
 use crate::host;
+use crate::session::{EditorSession, same_path};
 
 /// The open folder's library, and what the editor keeps about it.
 pub struct Shelf {
@@ -102,13 +104,24 @@ impl Model {
     /// current one always: the open one in the edit view, the grid's
     /// current one in the grid (`shownPhotos`).
     pub fn shown_items(&self) -> Vec<Item> {
-        let Some(library) = &self.shelf.library else { return vec![] };
-        library.shown(if self.shelf.in_grid { self.shelf.selection.current() } else { library.open_item() })
+        let Some(library) = &self.shelf.library else {
+            return vec![];
+        };
+        library.shown(if self.shelf.in_grid {
+            self.shelf.selection.current()
+        } else {
+            library.open_item()
+        })
     }
 
     /// The open photograph is in the catalog: the Library's albums own it.
     pub fn catalog_shows_source(&self) -> bool {
-        self.source.as_ref().is_some_and(|source| self.browse.photos().iter().any(|photo| &photo.file.path == source))
+        self.source.as_ref().is_some_and(|source| {
+            self.browse
+                .photos()
+                .iter()
+                .any(|photo| &photo.file.path == source)
+        })
     }
 
     /// Catalog owns Develop strip: open photograph in it, no mark filter on
@@ -155,9 +168,18 @@ impl Model {
     /// A mark written through the catalog: the folder library takes the
     /// written values into its summaries, so counts and the filter follow.
     pub(super) fn library_marks_written(&mut self, items: &[Item]) {
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
         for item in items {
-            let Some(photo) = self.browse.photos().iter().find(|p| p.file.path == item.photo) else { continue };
+            let Some(photo) = self
+                .browse
+                .photos()
+                .iter()
+                .find(|p| p.file.path == item.photo)
+            else {
+                continue;
+            };
             library.apply_mark(item, photo.rating, photo.flag);
         }
     }
@@ -165,7 +187,9 @@ impl Model {
     /// The library wrote marks: the catalog takes the new values into its
     /// photos, so strip marks and Raise/Lower read the true rating.
     pub(super) fn catalog_marks_updated(&mut self) {
-        let Some(library) = self.shelf.library.as_ref() else { return };
+        let Some(library) = self.shelf.library.as_ref() else {
+            return;
+        };
         let marks: HashMap<&Path, (u8, Option<Flag>)> = library.item_marks().collect();
         self.browse.apply_marks(|path| marks.get(path).copied());
     }
@@ -193,8 +217,14 @@ impl Model {
         }
         let Some(open) = self.library_item().or_else(|| {
             let source = self.source.as_ref()?;
-            self.browse.photos().iter().find(|photo| &photo.file.path == source).map(|photo| photo.item())
-        }) else { return vec![] };
+            self.browse
+                .photos()
+                .iter()
+                .find(|photo| &photo.file.path == source)
+                .map(|photo| photo.item())
+        }) else {
+            return vec![];
+        };
         if !(self.prefs.filmstrip_visible || self.shelf.in_grid) {
             return vec![open];
         }
@@ -232,7 +262,10 @@ impl Model {
     /// A context menu's command acting on other photographs than the open
     /// one alone: Export is then a batch.
     pub fn acting_on_others(&self) -> bool {
-        self.shelf.acting_on.as_ref().is_some_and(|t| self.library_item().is_none_or(|open| t.as_slice() != [open]))
+        self.shelf.acting_on.as_ref().is_some_and(|t| {
+            self.library_item()
+                .is_none_or(|open| t.as_slice() != [open])
+        })
     }
 
     /// Sets (None: clears) what every command's targets are, around a
@@ -295,8 +328,16 @@ impl Model {
     /// library and the photograph opens in it, saving the one before. Gives
     /// the file to open (a camera JPEG's RAW opens in its place) and the
     /// session to restore it with: the edits its sidecar keeps.
-    pub(super) fn library_opening(&mut self, path: &Path, session: Option<EditorSession>) -> (PathBuf, Option<EditorSession>) {
-        let wanted = self.shelf.opening.take().filter(|i| same_path(&i.photo, path));
+    pub(super) fn library_opening(
+        &mut self,
+        path: &Path,
+        session: Option<EditorSession>,
+    ) -> (PathBuf, Option<EditorSession>) {
+        let wanted = self
+            .shelf
+            .opening
+            .take()
+            .filter(|i| same_path(&i.photo, path));
         if !self.shelf.enabled {
             return (path.to_path_buf(), session);
         }
@@ -309,7 +350,9 @@ impl Model {
         }
         self.shelf.pending = false;
         self.shelf.legacy = None;
-        let Some(folder) = path.parent().map(Path::to_path_buf) else { return (path.to_path_buf(), session) };
+        let Some(folder) = path.parent().map(Path::to_path_buf) else {
+            return (path.to_path_buf(), session);
+        };
         // The photograph's folder joins the Library when it has no album
         // (`adoptRootIfNeeded`).
         if self.shelf.enabled && !self.browse.has_catalog() {
@@ -320,16 +363,24 @@ impl Model {
         }
         // The photograph before is saved, saying if it can't be.
         self.library_save();
-        let Some(library) = self.shelf.library.as_mut() else { return (path.to_path_buf(), session) };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return (path.to_path_buf(), session);
+        };
         // The listing's spelling of it; a camera JPEG goes with its RAW.
         let mut photo = library.files().iter().find(|f| same_path(&f.path, path)).map(|f| f.path.clone()).unwrap_or_else(|| path.to_path_buf());
         if !library.files().iter().any(|f| f.path == photo) {
-            if let Some(raw) = library.files().iter().find(|f| library.companion(&f.path).is_some_and(|c| same_path(c, path))) {
+            if let Some(raw) = library.files().iter().find(|f| {
+                library
+                    .companion(&f.path)
+                    .is_some_and(|c| same_path(c, path))
+            }) {
                 photo = raw.path.clone();
             }
         }
         let item = match wanted {
-            Some(item) if item.variant.is_some() => Item::duplicate(&photo, item.variant.unwrap_or_default()),
+            Some(item) if item.variant.is_some() => {
+                Item::duplicate(&photo, item.variant.unwrap_or_default())
+            }
             _ => Item::photo(&photo),
         };
         let opened = library.open(&item);
@@ -356,7 +407,9 @@ impl Model {
         let legacy = session.as_ref().filter(|s| !s.library && same_path(&s.source, path)).map(|s| s.state.clone());
         if let Some(mut legacy) = legacy.filter(|_| opened.problem.is_none()) {
             legacy.limit_preview = state.limit_preview;
-            let Some(library) = self.shelf.library.as_mut() else { return (photo, None) };
+            let Some(library) = self.shelf.library.as_mut() else {
+                return (photo, None);
+            };
             if !library.open_edited() && legacy != state {
                 library.edit(map::to_library(&legacy));
                 state = legacy;
@@ -386,7 +439,9 @@ impl Model {
             return true;
         }
         self.library_close();
-        let Some(paths) = self.paths.clone() else { return false };
+        let Some(paths) = self.paths.clone() else {
+            return false;
+        };
         let config = Config {
             data: paths.data.clone(),
             app: env!("CARGO_PKG_VERSION").into(),
@@ -463,19 +518,33 @@ impl Model {
         }
         if self.shelf.pending {
             self.shelf.pending = false;
-            let Some(source) = self.source.clone() else { return };
-            let Some(folder) = source.parent().map(Path::to_path_buf) else { return };
+            let Some(source) = self.source.clone() else {
+                return;
+            };
+            let Some(folder) = source.parent().map(Path::to_path_buf) else {
+                return;
+            };
             if !self.library_for(&folder) {
                 return;
             }
         }
-        let Some(library) = &self.shelf.library else { return };
+        let Some(library) = &self.shelf.library else {
+            return;
+        };
         let defaults = self.library_defaults(library);
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
         library.set_defaults(defaults);
         let item = match (library.open_item().cloned(), &self.source) {
             (Some(item), _) => item,
-            (None, Some(source)) => Item::photo(library.files().iter().find(|f| same_path(&f.path, source)).map_or(source.clone(), |f| f.path.clone())),
+            (None, Some(source)) => Item::photo(
+                library
+                    .files()
+                    .iter()
+                    .find(|f| same_path(&f.path, source))
+                    .map_or(source.clone(), |f| f.path.clone()),
+            ),
             (None, None) => return,
         };
         let opened = library.open(&item);
@@ -499,13 +568,25 @@ impl Model {
         if opened.problem.is_none()
             && let Some(edits) = &pending_edit
         {
-            let Some(library) = self.shelf.library.as_mut() else { return };
+            let Some(library) = self.shelf.library.as_mut() else {
+                return;
+            };
             library.edit(map::to_library(edits));
         }
         // A session from before the library: its edits go to a sidecar without any.
-        if let Some(legacy) = self.shelf.legacy.take().filter(|_| opened.problem.is_none()) {
-            let Some(library) = self.shelf.library.as_mut() else { return };
-            if !library.open_edited() && map::from_library(&opened.state, legacy.limit_preview).ok() != Some(legacy.clone()) {
+        if let Some(legacy) = self
+            .shelf
+            .legacy
+            .take()
+            .filter(|_| opened.problem.is_none())
+        {
+            let Some(library) = self.shelf.library.as_mut() else {
+                return;
+            };
+            if !library.open_edited()
+                && map::from_library(&opened.state, legacy.limit_preview).ok()
+                    != Some(legacy.clone())
+            {
                 library.edit(map::to_library(&legacy));
             }
         }
@@ -529,8 +610,12 @@ impl Model {
     /// The library replaced the open photograph's edits (Paste, Reset, Undo,
     /// another app's): the editor shows them, without its own history.
     fn show_library_state(&mut self) {
-        let Some(edits) = self.shelf.library.as_ref().and_then(|l| l.state()).cloned() else { return };
-        let Ok(next) = map::from_library(&edits, self.prefs.limits_preview()) else { return };
+        let Some(edits) = self.shelf.library.as_ref().and_then(|l| l.state()).cloned() else {
+            return;
+        };
+        let Ok(next) = map::from_library(&edits, self.prefs.limits_preview()) else {
+            return;
+        };
         self.cancel_brightness_match();
         self.brightness_failure = None;
         self.custom_film_format = false;
@@ -544,9 +629,17 @@ impl Model {
 
     /// The library has what the editor shows now, a crop being drawn included.
     pub(super) fn library_sync(&mut self) {
-        let Some(library) = self.shelf.library.as_mut() else { return };
-        let Some(open) = library.open_item() else { return };
-        if !self.source.as_ref().is_some_and(|s| crate::platform::same_file(s, &open.photo)) {
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
+        let Some(open) = library.open_item() else {
+            return;
+        };
+        if !self
+            .source
+            .as_ref()
+            .is_some_and(|s| crate::platform::same_file(s, &open.photo))
+        {
             return;
         }
         // Edits this editor can't show are never replaced by what it shows.
@@ -584,7 +677,9 @@ impl Model {
 
     fn library_save_tick(&mut self) {
         self.shelf.save_timer = false;
-        let Some(due) = self.shelf.save_due else { return };
+        let Some(due) = self.shelf.save_due else {
+            return;
+        };
         let now = Instant::now();
         if due > now {
             self.shelf.save_timer = true;
@@ -606,7 +701,9 @@ impl Model {
 
     /// How the open photograph's edits stand against its sidecar.
     pub fn save_state(&self) -> super::SaveState {
-        let Some(library) = &self.shelf.library else { return super::SaveState::Idle };
+        let Some(library) = &self.shelf.library else {
+            return super::SaveState::Idle;
+        };
         if library.open_item().is_none() {
             return super::SaveState::Idle;
         }
@@ -636,7 +733,9 @@ impl Model {
             return false;
         }
         self.library_action(
-            |library| library.paste_edits_from(&targets, map::to_library(&state), EditGroup::standard()),
+            |library| {
+                library.paste_edits_from(&targets, map::to_library(&state), EditGroup::standard())
+            },
             None,
         )
     }
@@ -647,10 +746,14 @@ impl Model {
     pub fn library_flush(&mut self) -> Result<(), String> {
         self.shelf.save_due = None;
         self.library_sync();
-        let Some(library) = self.shelf.library.as_mut() else { return Ok(()) };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return Ok(());
+        };
         let was_edited = library.open_item().map(|i| library.summary(i).edited);
         let result = library.save();
-        let Some(library) = self.shelf.library.as_ref() else { return result };
+        let Some(library) = self.shelf.library.as_ref() else {
+            return result;
+        };
         if library.open_item().map(|i| library.summary(i).edited) != was_edited {
             self.mark(dirty::STRIP);
         }
@@ -693,8 +796,16 @@ impl Model {
             return Ok(());
         }
         if let Err(reason) = self.library_flush() {
-            let item = self.shelf.opening.take().unwrap_or_else(|| Item::photo(path));
-            self.refused_open = Some(super::RefusedOpen { item, photo: name, reason: reason.clone() });
+            let item = self
+                .shelf
+                .opening
+                .take()
+                .unwrap_or_else(|| Item::photo(path));
+            self.refused_open = Some(super::RefusedOpen {
+                item,
+                photo: name,
+                reason: reason.clone(),
+            });
             self.error = Some(reason.clone());
             self.mark(dirty::ERROR | dirty::CHROME);
             return Err(reason);
@@ -754,7 +865,9 @@ impl Model {
         }
         self.library_sync();
         let interacting = self.interacting() || self.cropping();
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
         let (_, outcome) = library.refresh(interacting);
         self.library_outcome(outcome, None);
         self.prune_selection();
@@ -769,7 +882,9 @@ impl Model {
         }
         self.library_sync();
         let interacting = self.interacting() || self.cropping();
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
         let (_, outcome) = library.sidecars_changed(names, interacting);
         self.library_outcome(outcome, None);
         self.mark(dirty::STRIP);
@@ -884,19 +999,31 @@ impl Model {
 
     /// Runs `action` on the library and keeps its undo step in the editor's
     /// stack, with the photograph open before and after it.
-    pub(super) fn library_action(&mut self, action: impl FnOnce(&mut Library) -> Outcome, next: Option<Item>) -> bool {
+    pub(super) fn library_action(
+        &mut self,
+        action: impl FnOnce(&mut Library) -> Outcome,
+        next: Option<Item>,
+    ) -> bool {
         if !self.can_change_library() {
             return false;
         }
         self.library_save();
         let before = self.library_item();
-        let Some(library) = self.shelf.library.as_mut() else { return false };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return false;
+        };
         let (depth, _) = library.undo_depth();
         let outcome = action(library);
         let stepped = library.undo_depth().0 > depth;
         let name = library.undo_name().unwrap_or("Change").to_string();
         if stepped {
-            self.undo.undo.push((Step::Library { before: before.clone(), after: before }, name.into()));
+            self.undo.undo.push((
+                Step::Library {
+                    before: before.clone(),
+                    after: before,
+                },
+                name.into(),
+            ));
             self.undo.redo.clear();
         }
         self.library_outcome(outcome, next);
@@ -939,6 +1066,7 @@ impl Model {
                 LibraryKey::Raise => library.change_rating(&targets, 1),
                 LibraryKey::Lower => library.change_rating(&targets, -1),
                 LibraryKey::Pick => library.set_flag(&targets, Some(Flag::Pick)),
+                LibraryKey::Maybe => library.set_flag(&targets, Some(Flag::Maybe)),
                 LibraryKey::Reject => library.set_flag(&targets, Some(Flag::Reject)),
                 LibraryKey::Unflag => library.set_flag(&targets, None),
             },
@@ -957,7 +1085,9 @@ impl Model {
     /// grid, becomes current), or the one before at the end. Advance After
     /// Rating opens the next one anyway (`moveOn`).
     pub(super) fn move_on(&mut self, targets: &[Item], order: &[Item]) {
-        let Some(library) = &self.shelf.library else { return };
+        let Some(library) = &self.shelf.library else {
+            return;
+        };
         let filter = library.filter().clone();
         let dropped: HashSet<Item> = if filter.active() { targets.iter().filter(|i| !filter.includes(&library.summary(i))).cloned().collect() } else { HashSet::new() };
         if self.shelf.in_grid {
@@ -994,7 +1124,9 @@ impl Model {
         let order = self.develop_items();
         let current = self.library_item().or_else(|| self.source.as_deref().map(Item::photo));
         let Some(current) = current else { return };
-        let Some(index) = order.iter().position(|i| *i == current) else { return };
+        let Some(index) = order.iter().position(|i| *i == current) else {
+            return;
+        };
         let next = index as isize + by;
         if next >= 0 && (next as usize) < order.len() {
             let item = order[next as usize].clone();
@@ -1008,7 +1140,12 @@ impl Model {
     /// Copy Edits, or Copy Edits… with the groups chosen (remembered): of
     /// `from` (the photograph right-clicked, as on the Mac), else the open one.
     pub fn copy_edits(&mut self, from: Option<Item>, groups: Option<BTreeSet<EditGroup>>) {
-        let Some(item) = from.or_else(|| self.library_item()).filter(|_| self.can_change_library()) else { return };
+        let Some(item) = from
+            .or_else(|| self.library_item())
+            .filter(|_| self.can_change_library())
+        else {
+            return;
+        };
         if let Some(groups) = &groups {
             self.prefs.library.set_copy_groups(groups);
             self.prefs.save();
@@ -1023,7 +1160,9 @@ impl Model {
         }
         // A plain Copy Edits takes Copy Edits…'s last choice, as the Mac's does.
         let groups = groups.unwrap_or_else(|| self.prefs.library.copy_groups());
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
         let outcome = library.copy_edits(&item, groups);
         self.library_outcome(outcome, None);
     }
@@ -1076,7 +1215,10 @@ impl Model {
 
     /// The question before deleting `items`, and whether it must be asked
     /// (always for a volume without a Recycle Bin).
-    pub fn delete_question(&self, items: &[Item]) -> Option<(negs_library::DeletePlan, negs_library::Question, bool)> {
+    pub fn delete_question(
+        &self,
+        items: &[Item],
+    ) -> Option<(negs_library::DeletePlan, negs_library::Question, bool)> {
         let library = self.shelf.library.as_ref()?;
         let plan = library.delete_plan(items);
         if plan.is_empty() {
@@ -1136,15 +1278,34 @@ impl Model {
     /// Undoes or redoes the library step on top of the stack. Undone at once,
     /// the files are as they were, and the edit view goes back to the
     /// photograph it was on.
-    pub(super) fn library_undo(&mut self, before: Option<Item>, after: Option<Item>, action: std::borrow::Cow<'static, str>, undoing: bool) {
+    pub(super) fn library_undo(
+        &mut self,
+        before: Option<Item>,
+        after: Option<Item>,
+        action: std::borrow::Cow<'static, str>,
+        undoing: bool,
+    ) {
         self.library_save();
-        let Some(library) = self.shelf.library.as_mut() else { return };
-        let outcome = if undoing { library.undo() } else { library.redo() };
+        let Some(library) = self.shelf.library.as_mut() else {
+            return;
+        };
+        let outcome = if undoing {
+            library.undo()
+        } else {
+            library.redo()
+        };
         // Both stacks hold the library's steps in the same order; one the
         // library no longer has goes.
         let Some(outcome) = outcome else { return };
-        let step = Step::Library { before: before.clone(), after: after.clone() };
-        if undoing { self.undo.redo.push((step, action)) } else { self.undo.undo.push((step, action)) }
+        let step = Step::Library {
+            before: before.clone(),
+            after: after.clone(),
+        };
+        if undoing {
+            self.undo.redo.push((step, action))
+        } else {
+            self.undo.undo.push((step, action))
+        }
         self.library_outcome(outcome, None);
         self.catalog_marks_updated();
         let (from, to) = if undoing { (after, before) } else { (before, after) };
@@ -1177,7 +1338,9 @@ impl Model {
     /// one still shown becomes current, or else the next one shown (the
     /// one before at the end).
     fn filter_changed(&mut self) {
-        let Some(library) = &self.shelf.library else { return };
+        let Some(library) = &self.shelf.library else {
+            return;
+        };
         if !self.shelf.in_grid {
             return;
         }
@@ -1188,7 +1351,9 @@ impl Model {
         {
             self.shelf.selection.select(&open);
         }
-        let Some(current) = self.shelf.selection.current().cloned() else { return };
+        let Some(current) = self.shelf.selection.current().cloned() else {
+            return;
+        };
         if filter.includes(&library.summary(&current)) {
             return;
         }
@@ -1215,7 +1380,10 @@ impl Model {
     fn new_photo_settings_stocks(&self) -> (String, String) {
         // The newest defaults table's, read once.
         if self.shelf.table_stocks.get().is_none() {
-            let table = self.paths.as_ref().and_then(|p| negs_library::DefaultsTable::load(&p.data, negs_library::sidecar::LATEST_DEFAULTS).ok());
+            let table = self.paths.as_ref().and_then(|p| {
+                negs_library::DefaultsTable::load(&p.data, negs_library::sidecar::LATEST_DEFAULTS)
+                    .ok()
+            });
             if let Some(table) = table {
                 let d = negs_library::EditDefaults::for_table(&table);
                 let _ = self.shelf.table_stocks.set((d.table_film, d.table_paper));
@@ -1223,7 +1391,14 @@ impl Model {
         }
         let tabled = self.shelf.table_stocks.get().map_or(("", ""), |(f, p)| (f.as_str(), p.as_str()));
         let chosen = &self.prefs.library;
-        map::new_photo_stocks((chosen.new_photo_film.as_deref(), chosen.new_photo_paper.as_deref()), tabled, &self.stocks)
+        map::new_photo_stocks(
+            (
+                chosen.new_photo_film.as_deref(),
+                chosen.new_photo_paper.as_deref(),
+            ),
+            tabled,
+            &self.stocks,
+        )
     }
 
     /// One canonical global defaults set: engine, Settings new-photo, then
@@ -1267,9 +1442,13 @@ impl Model {
     pub(super) fn refresh_new_photo_defaults(&mut self) {
         if self.shelf.library.is_some() {
             self.library_sync();
-            let Some(library) = self.shelf.library.as_ref() else { return };
+            let Some(library) = self.shelf.library.as_ref() else {
+                return;
+            };
             let defaults = self.library_defaults(library);
-            let Some(library) = self.shelf.library.as_mut() else { return };
+            let Some(library) = self.shelf.library.as_mut() else {
+                return;
+            };
             let outcome = library.set_defaults(defaults);
             if outcome.open_changed {
                 self.show_library_state();
@@ -1290,9 +1469,20 @@ impl Model {
     /// Settings' Paper list, in the paper menu's groups.
     pub fn new_photo_paper_choices(&self) -> Vec<(String, String)> {
         let (_, paper) = self.new_photo_stocks();
-        let papers: Vec<&crate::state::Stock> =
-            self.stocks.iter().filter(|s| s.paper && (crate::state::lists_negs_built(s, self.prefs.show_negs_built_films) || s.id == paper)).collect();
-        crate::state::paper_groups(&papers).into_iter().flat_map(|g| g.stocks).map(|s| (s.id.clone(), s.name.clone())).collect()
+        let papers: Vec<&crate::state::Stock> = self
+            .stocks
+            .iter()
+            .filter(|s| {
+                s.paper
+                    && (crate::state::lists_negs_built(s, self.prefs.show_negs_built_films)
+                        || s.id == paper)
+            })
+            .collect();
+        crate::state::paper_groups(&papers)
+            .into_iter()
+            .flat_map(|g| g.stocks)
+            .map(|s| (s.id.clone(), s.name.clone()))
+            .collect()
     }
 
     /// Whether the new photographs' film is a slide, scanned without a paper.
@@ -1364,43 +1554,62 @@ fn merge_pending_edits(
     merged
 }
 
-fn merge_changed(base: &serde_json::Value, now: &serde_json::Value, saved: &serde_json::Value) -> serde_json::Value {
+fn merge_changed(
+    base: &serde_json::Value,
+    now: &serde_json::Value,
+    saved: &serde_json::Value,
+) -> serde_json::Value {
     if crate::json::same(now, base) {
         return saved.clone();
     }
     match (base, now, saved) {
-        (serde_json::Value::Object(base), serde_json::Value::Object(now), serde_json::Value::Object(saved)) => {
+        (
+            serde_json::Value::Object(base),
+            serde_json::Value::Object(now),
+            serde_json::Value::Object(saved),
+        ) => {
             let mut out = saved.clone();
             for (key, value) in now {
                 let merged = match base.get(key) {
-                    Some(base) => merge_changed(base, value, saved.get(key).unwrap_or(&serde_json::Value::Null)),
+                    Some(base) => merge_changed(
+                        base,
+                        value,
+                        saved.get(key).unwrap_or(&serde_json::Value::Null),
+                    ),
                     None => value.clone(),
                 };
                 out.insert(key.clone(), merged);
             }
             serde_json::Value::Object(out)
         }
-        (serde_json::Value::Array(base), serde_json::Value::Array(now), serde_json::Value::Array(saved))
-            if base.len() == now.len() && now.len() == saved.len() =>
-        {
-            serde_json::Value::Array(
-                now.iter()
-                    .zip(base)
-                    .zip(saved)
-                    .map(|((now, base), saved)| merge_changed(base, now, saved))
-                    .collect(),
-            )
-        }
-        (serde_json::Value::Array(base), serde_json::Value::Array(now), serde_json::Value::Array(saved)) => {
-            merge_array_by_id(base, now, saved).unwrap_or_else(|| serde_json::Value::Array(now.clone()))
-        }
+        (
+            serde_json::Value::Array(base),
+            serde_json::Value::Array(now),
+            serde_json::Value::Array(saved),
+        ) if base.len() == now.len() && now.len() == saved.len() => serde_json::Value::Array(
+            now.iter()
+                .zip(base)
+                .zip(saved)
+                .map(|((now, base), saved)| merge_changed(base, now, saved))
+                .collect(),
+        ),
+        (
+            serde_json::Value::Array(base),
+            serde_json::Value::Array(now),
+            serde_json::Value::Array(saved),
+        ) => merge_array_by_id(base, now, saved)
+            .unwrap_or_else(|| serde_json::Value::Array(now.clone())),
         _ => now.clone(),
     }
 }
 
 /// Layers with ids (masks, repairs): merge by id so a layer added or removed
 /// during load keeps the saved layers and their edits.
-fn merge_array_by_id(base: &[serde_json::Value], now: &[serde_json::Value], saved: &[serde_json::Value]) -> Option<serde_json::Value> {
+fn merge_array_by_id(
+    base: &[serde_json::Value],
+    now: &[serde_json::Value],
+    saved: &[serde_json::Value],
+) -> Option<serde_json::Value> {
     let ids = |items: &[serde_json::Value]| -> Option<Vec<String>> {
         items.iter().map(|item| item.get("id")?.as_str().map(str::to_owned)).collect()
     };
@@ -1422,7 +1631,9 @@ fn merge_array_by_id(base: &[serde_json::Value], now: &[serde_json::Value], save
             continue;
         }
         match (layer_by_id(base, id), layer_by_id(now, id)) {
-            (Some(base_item), Some(now_item)) => out.push(merge_changed(base_item, now_item, saved_item)),
+            (Some(base_item), Some(now_item)) => {
+                out.push(merge_changed(base_item, now_item, saved_item))
+            }
             (None, Some(now_item)) => out.push(now_item.clone()),
             (Some(_), None) => {}
             (None, None) => out.push(saved_item.clone()),

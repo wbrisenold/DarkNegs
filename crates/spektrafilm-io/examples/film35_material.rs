@@ -214,9 +214,9 @@ impl Registration {
 fn fit_line(points: &[(f32, f32)]) -> Result<(f32, f32)> {
     let fit = |p: &[(f32, f32)]| {
         let n = p.len() as f64;
-        let (sx, sy) = p
-            .iter()
-            .fold((0.0, 0.0), |(a, b), &(x, y)| (a + f64::from(x), b + f64::from(y)));
+        let (sx, sy) = p.iter().fold((0.0, 0.0), |(a, b), &(x, y)| {
+            (a + f64::from(x), b + f64::from(y))
+        });
         let (mx, my) = (sx / n, sy / n);
         let (sxx, sxy) = p.iter().fold((0.0, 0.0), |(a, b), &(x, y)| {
             let dx = f64::from(x) - mx;
@@ -354,8 +354,10 @@ fn extract(rgb: &RgbImage, geometry: &Registration, u0: f32) -> GrayAlphaImage {
         let (x0, y0) = (x.floor() as i64, y.floor() as i64);
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let at = |x: i64, y: i64, c: usize| {
-            f32::from(rgb.get_pixel(x.clamp(0, sw - 1) as u32, y.clamp(0, sh - 1) as u32)
-                .0[c])
+            f32::from(
+                rgb.get_pixel(x.clamp(0, sw - 1) as u32, y.clamp(0, sh - 1) as u32)
+                    .0[c],
+            )
         };
         std::array::from_fn(|c| {
             let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;

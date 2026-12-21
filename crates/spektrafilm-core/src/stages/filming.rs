@@ -442,7 +442,10 @@ pub(crate) fn prepare_input_from(
 /// see [`measure_raw_autoexposure_ev`]). Upstream scales the film raw; the
 /// upsampler is homogeneous in the input RGB, so scaling the RGB first is
 /// the same.
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 pub fn expose(
     image: ImageBuf,
     film: &Profile,
@@ -467,7 +470,10 @@ pub fn expose(
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel takes its full reference parameter set"
+)]
 pub(crate) fn expose_tiled(
     image: ImageBuf,
     _film: &Profile,
@@ -488,8 +494,7 @@ pub(crate) fn expose_tiled(
         let rgb = if prep_applied {
             image
         } else {
-            prepare_input(image, params, autoexposure_ev)
-                .expect("Invalid Prep settings or pixels")
+            prepare_input(image, params, autoexposure_ev).expect("Invalid Prep settings or pixels")
         };
 
         // RGB → film raw exposure; the simplified fallback treats RGB values
@@ -826,7 +831,11 @@ mod tests {
                 Ok(ImageBuf::from_data(w, rows, img.data[start..end].to_vec()))
             })
             .unwrap();
-            assert_eq!((got.width, got.height), (want.width, want.height), "{w}x{h}");
+            assert_eq!(
+                (got.width, got.height),
+                (want.width, want.height),
+                "{w}x{h}"
+            );
             assert_eq!(
                 got.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
                 want.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),

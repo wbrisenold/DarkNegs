@@ -19,11 +19,55 @@ pub enum Overlay {
     SkinTone,
     /// Low-chroma highlights that can still be white balanced.
     Neutral,
+    /// U2 luminance diagnostic.
+    U2Luminance,
+    /// U2 saturation diagnostic.
+    U2Saturation,
+    /// U2 hue diagnostic.
+    U2Hue,
+    /// U2 skin diagnostic.
+    U2Skin,
+    /// U2 clipping diagnostic.
+    U2Clipping,
+    /// U2 gamut diagnostic.
+    U2Gamut,
+    /// U2 red-channel diagnostic.
+    U2Red,
+    /// U2 green-channel diagnostic.
+    U2Green,
+    /// U2 blue-channel diagnostic.
+    U2Blue,
+    /// U2 warm/cool diagnostic.
+    U2WarmCool,
 }
 
 impl Overlay {
     /// The five overlays the panel offers, in its order.
-    pub const ALL: [Overlay; 5] = [Overlay::Clipping, Overlay::FalseColour, Overlay::Saturation, Overlay::SkinTone, Overlay::Neutral];
+    pub const ALL: [Overlay; 5] = [
+        Overlay::Clipping,
+        Overlay::FalseColour,
+        Overlay::Saturation,
+        Overlay::SkinTone,
+        Overlay::Neutral,
+    ];
+    /// Ten BHS U2 image views, in DCTL order.
+    pub const U2: [Overlay; 10] = [
+        Overlay::U2Luminance,
+        Overlay::U2Saturation,
+        Overlay::U2Hue,
+        Overlay::U2Skin,
+        Overlay::U2Clipping,
+        Overlay::U2Gamut,
+        Overlay::U2Red,
+        Overlay::U2Green,
+        Overlay::U2Blue,
+        Overlay::U2WarmCool,
+    ];
+
+    /// True for BHS U2 image views.
+    pub fn is_u2(self) -> bool {
+        Self::U2.contains(&self)
+    }
 
     /// The short label the tool row shows.
     pub fn label(self) -> &'static str {
@@ -34,6 +78,16 @@ impl Overlay {
             Overlay::Saturation => "Sat",
             Overlay::SkinTone => "Skin",
             Overlay::Neutral => "Neutral",
+            Overlay::U2Luminance => "Luma",
+            Overlay::U2Saturation => "Sat map",
+            Overlay::U2Hue => "Hue only",
+            Overlay::U2Skin => "Skin check",
+            Overlay::U2Clipping => "Clip view",
+            Overlay::U2Gamut => "Gamut",
+            Overlay::U2Red => "Red",
+            Overlay::U2Green => "Green",
+            Overlay::U2Blue => "Blue",
+            Overlay::U2WarmCool => "Warm/cool",
         }
     }
 
@@ -46,6 +100,16 @@ impl Overlay {
             Overlay::Saturation => "Saturation overlay",
             Overlay::SkinTone => "Skin-tone overlay",
             Overlay::Neutral => "Highlight neutrals",
+            Overlay::U2Luminance => "U2 luminance",
+            Overlay::U2Saturation => "U2 saturation map",
+            Overlay::U2Hue => "U2 hue only",
+            Overlay::U2Skin => "U2 skin check",
+            Overlay::U2Clipping => "U2 clipping",
+            Overlay::U2Gamut => "U2 gamut warning",
+            Overlay::U2Red => "U2 red channel",
+            Overlay::U2Green => "U2 green channel",
+            Overlay::U2Blue => "U2 blue channel",
+            Overlay::U2WarmCool => "U2 warm/cool map",
         }
     }
 
@@ -58,12 +122,26 @@ impl Overlay {
             Overlay::Saturation => "saturation",
             Overlay::SkinTone => "skinTone",
             Overlay::Neutral => "neutralCandidates",
+            Overlay::U2Luminance => "u2Luminance",
+            Overlay::U2Saturation => "u2Saturation",
+            Overlay::U2Hue => "u2Hue",
+            Overlay::U2Skin => "u2Skin",
+            Overlay::U2Clipping => "u2Clipping",
+            Overlay::U2Gamut => "u2Gamut",
+            Overlay::U2Red => "u2Red",
+            Overlay::U2Green => "u2Green",
+            Overlay::U2Blue => "u2Blue",
+            Overlay::U2WarmCool => "u2WarmCool",
         }
     }
 
     /// A stored key; anything else is no overlay.
     pub fn from_key(key: &str) -> Overlay {
-        Overlay::ALL.into_iter().find(|mode| mode.key() == key).unwrap_or(Overlay::Off)
+        Overlay::ALL
+            .into_iter()
+            .chain(Overlay::U2)
+            .find(|mode| mode.key() == key)
+            .unwrap_or(Overlay::Off)
     }
 
     /// The overlay is painted over the photograph.
@@ -85,29 +163,60 @@ impl Raster {
     /// Paints `mode` over encoded RGBA8 pixels of the shown crop. `wide` says
     /// the pixels have Rec. 2020 primaries with the sRGB curve, as the helper
     /// names them; everything here works in Rec. 709.
-    pub fn paint(mode: Overlay, source: &[u8], width: usize, height: usize, wide: bool) -> Option<Raster> {
+    pub fn paint(
+        mode: Overlay,
+        source: &[u8],
+        width: usize,
+        height: usize,
+        wide: bool,
+        working_space: WorkingSpace,
+        skin_hue: f64,
+    ) -> Option<Raster> {
         if mode == Overlay::Off || width == 0 || height == 0 || source.len() < width * height * 4 {
             return None;
         }
         let mut rgba = vec![0u8; width * height * 4];
-        for (pixel, out) in source.chunks_exact(4).take(width * height).zip(rgba.chunks_exact_mut(4)) {
-            let rgb = rec709([pixel[0], pixel[1], pixel[2]], wide);
-            let painted = match mode {
-                Overlay::Clipping => clipping(rgb),
-                Overlay::FalseColour => false_colour(rgb),
-                Overlay::Saturation => saturation(rgb),
-                Overlay::SkinTone => skin_tone(rgb),
-                Overlay::Neutral => neutral(rgb),
-                Overlay::Off => None,
+        for (pixel, out) in source
+            .chunks_exact(4)
+            .take(width * height)
+            .zip(rgba.chunks_exact_mut(4))
+        {
+            let painted = if mode.is_u2() {
+                let input = u2_scope::diagnose_mode(
+                    mode,
+                    [pixel[0], pixel[1], pixel[2]],
+                    wide,
+                    working_space,
+                    skin_hue,
+                );
+                Some([input[0], input[1], input[2], 255])
+            } else {
+                let rgb = rec709([pixel[0], pixel[1], pixel[2]], wide);
+                match mode {
+                    Overlay::Clipping => clipping(rgb),
+                    Overlay::FalseColour => false_colour(rgb),
+                    Overlay::Saturation => saturation(rgb),
+                    Overlay::SkinTone => skin_tone(rgb),
+                    Overlay::Neutral => neutral(rgb),
+                    Overlay::Off => None,
+                    _ => None,
+                }
             };
             if let Some([r, g, b, a]) = painted {
                 let premultiply = |value: u8| (value as u32 * a as u32 / 255) as u8;
                 out.copy_from_slice(&[premultiply(r), premultiply(g), premultiply(b), a]);
             }
         }
-        Some(Raster { width, height, rgba })
+        Some(Raster {
+            width,
+            height,
+            rgba,
+        })
     }
 }
+
+mod u2_scope;
+pub use u2_scope::WorkingSpace;
 
 /// BT.709 luma of encoded RGB, the integer rule the Mac's overlays share.
 fn display_luma([r, g, b]: [u8; 3]) -> u8 {
@@ -142,8 +251,15 @@ fn rec709(pixel: [u8; 3], wide: bool) -> [f64; 3] {
     let mut rgb = [channel(pixel[0]), channel(pixel[1]), channel(pixel[2])];
     if wide {
         let linear = rgb.map(srgb_decode);
-        let xyz = REC709_TO_XYZ.map(|row| row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]);
-        rgb = std::array::from_fn(|c| srgb_encode(REC2020_TO_709[c][0] * xyz[0] + REC2020_TO_709[c][1] * xyz[1] + REC2020_TO_709[c][2] * xyz[2]));
+        let xyz =
+            REC709_TO_XYZ.map(|row| row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]);
+        rgb = std::array::from_fn(|c| {
+            srgb_encode(
+                REC2020_TO_709[c][0] * xyz[0]
+                    + REC2020_TO_709[c][1] * xyz[1]
+                    + REC2020_TO_709[c][2] * xyz[2],
+            )
+        });
     }
     rgb
 }
@@ -274,7 +390,11 @@ fn skin_tone(rgb: [f64; 3]) -> Option<[u8; 4]> {
         4 => [x, 0.0, chroma],
         _ => [chroma, 0.0, x],
     };
-    Some(colour([vivid[0] + match_value, vivid[1] + match_value, vivid[2] + match_value]))
+    Some(colour([
+        vivid[0] + match_value,
+        vivid[1] + match_value,
+        vivid[2] + match_value,
+    ]))
 }
 
 /// Near-neutral, above 10% brightness: a highlight that can still be white
@@ -295,7 +415,7 @@ mod tests {
 
     #[test]
     fn keys_round_trip_and_unknown_is_off() {
-        for mode in Overlay::ALL {
+        for mode in Overlay::ALL.into_iter().chain(Overlay::U2) {
             assert_eq!(Overlay::from_key(mode.key()), mode);
             assert!(mode.shown());
         }
@@ -356,16 +476,56 @@ mod tests {
     #[test]
     fn paint_is_premultiplied_and_bounded() {
         let pixels: Vec<u8> = (0..4).flat_map(|_| grey(0, 255)).collect();
-        let raster = Raster::paint(Overlay::Clipping, &pixels, 2, 2, false).unwrap();
+        let raster = Raster::paint(
+            Overlay::Clipping,
+            &pixels,
+            2,
+            2,
+            false,
+            WorkingSpace::Rec709,
+            20.0,
+        )
+        .unwrap();
         assert_eq!((raster.width, raster.height), (2, 2));
         assert_eq!(&raster.rgba[..4], &[10, 30, 207, 230]);
-        assert!(Raster::paint(Overlay::Off, &pixels, 2, 2, false).is_none());
-        assert!(Raster::paint(Overlay::Clipping, &pixels, 2, 3, false).is_none());
+        assert!(
+            Raster::paint(
+                Overlay::Off,
+                &pixels,
+                2,
+                2,
+                false,
+                WorkingSpace::Rec709,
+                20.0,
+            )
+            .is_none()
+        );
+        assert!(
+            Raster::paint(
+                Overlay::Clipping,
+                &pixels,
+                2,
+                3,
+                false,
+                WorkingSpace::Rec709,
+                20.0
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn wide_pixels_convert_before_choosing_a_band() {
-        let white = Raster::paint(Overlay::FalseColour, &[255, 255, 255, 255], 1, 1, true).unwrap();
+        let white = Raster::paint(
+            Overlay::FalseColour,
+            &[255, 255, 255, 255],
+            1,
+            1,
+            true,
+            WorkingSpace::Rec709,
+            20.0,
+        )
+        .unwrap();
         assert_eq!(white.rgba[3], 255);
         assert_eq!(&white.rgba[..3], &[48, 3, 3], "White is the top false-colour band");
     }

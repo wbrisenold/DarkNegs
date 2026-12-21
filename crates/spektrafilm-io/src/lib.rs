@@ -57,7 +57,6 @@ pub mod crop;
 pub mod encoding;
 pub mod export;
 pub mod film35;
-pub mod highlight;
 pub mod icc;
 pub mod image_size;
 pub mod metadata;
@@ -175,6 +174,9 @@ pub fn load_image_with_wb(path: &Path, formats: Formats, wb: RawWhiteBalance) ->
 /// An input in the engine's representation, and what it was read as.
 pub struct LoadedImage {
     pub image: ImageBuf,
+    pub native_highlight_reconstruction: bool,
+    /// Post-reconstruction linear-RGB pixels at or above reference white.
+    pub highlight_range_pixels: usize,
     pub as_shot_white_balance: Option<[Option<f32>; 4]>,
     pub colour: InputColour,
     /// A RAW whose decoder can apply [`LensCorrection`]; false for other files.
@@ -229,6 +231,8 @@ pub fn load_image_colour_limited(
             .unwrap_or((decoded.image.width, decoded.image.height));
         return Ok(LoadedImage {
             image: decoded.image,
+            native_highlight_reconstruction: decoded.native_highlight_reconstruction,
+            highlight_range_pixels: decoded.highlight_range_pixels,
             as_shot_white_balance: decoded.as_shot_white_balance,
             colour: InputColour::raw(decoded.decoder),
             lens_correction_supported: decoded.lens_correction_supported,
@@ -263,7 +267,11 @@ pub fn load_image_colour_scaled(
                 max_long_side: 0,
                 // A settled render gets the slower three-pass X-Trans demosaic;
                 // an interactive frame gets one pass.
-                xtrans: if decode_scale >= 1.0 { XTransDemosaic::Markesteijn3 } else { XTransDemosaic::Markesteijn },
+                xtrans: if decode_scale >= 1.0 {
+                    XTransDemosaic::Markesteijn3
+                } else {
+                    XTransDemosaic::Markesteijn
+                },
             },
             decoder,
         )?;
@@ -272,6 +280,8 @@ pub fn load_image_colour_scaled(
             .unwrap_or((decoded.image.width, decoded.image.height));
         return Ok(LoadedImage {
             image: decoded.image,
+            native_highlight_reconstruction: decoded.native_highlight_reconstruction,
+            highlight_range_pixels: decoded.highlight_range_pixels,
             as_shot_white_balance: decoded.as_shot_white_balance,
             colour: InputColour::raw(decoded.decoder),
             lens_correction_supported: decoded.lens_correction_supported,
@@ -291,6 +301,8 @@ pub fn load_image_colour_scaled(
     let full_size = (image.width, image.height);
     Ok(LoadedImage {
         image,
+        native_highlight_reconstruction: false,
+        highlight_range_pixels: 0,
         as_shot_white_balance: None,
         colour,
         lens_correction_supported: false,
@@ -303,7 +315,10 @@ pub fn load_image_colour_scaled(
 /// [`load_image_colour_limited`] identically). A native RAW is developed by
 /// `FlashRaw` and shrunk to both limits; [`LoadedImage::full_size`] still reports
 /// the true upright photograph dimensions.
-#[expect(clippy::too_many_arguments, reason = "loader accepts the full documented option set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "loader accepts the full documented option set"
+)]
 pub fn load_image_colour_bounded(
     path: &Path,
     formats: Formats,
@@ -351,7 +366,12 @@ pub fn load_image_colour_bounded(
         bail!("unsupported image format: .{ext} (supported: tiff, png, raw)");
     }
     let (img, info, format) = decode_no_limits(path)?;
-    let (image, colour) = colour::convert(img, &info, interpretation, format == image::ImageFormat::Png)?;
+    let (image, colour) = colour::convert(
+        img,
+        &info,
+        interpretation,
+        format == image::ImageFormat::Png,
+    )?;
     let full_size = (image.width, image.height);
     let target = bounded::kept_size(full_size.0, full_size.1, max_long_side, max_pixels as f64);
     let image = if target == full_size {
@@ -361,6 +381,8 @@ pub fn load_image_colour_bounded(
     };
     Ok(LoadedImage {
         image,
+        native_highlight_reconstruction: false,
+        highlight_range_pixels: 0,
         as_shot_white_balance: None,
         colour,
         lens_correction_supported: false,

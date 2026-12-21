@@ -79,7 +79,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         dot(vec3<f32>(0.0655375135, 0.1645427382, 0.7697415799), rec709),
     );
     let allocated = clamp((log2(max(e_gamut, vec3<f32>(1e-10))) + 12.47393) / 24.99999881, vec3<f32>(0.0), vec3<f32>(1.0));
-    let rendered = sample_lut(allocated);
+    // Table stores BT.1886-encoded Rec.709 display codes, decoded to linear.
+    let rendered = pow(max(sample_lut(allocated), vec3<f32>(0.0)), vec3<f32>(2.4));
     let output = output_matrix(rendered);
     output_rgb[i * 3u] = output.r;
     output_rgb[i * 3u + 1u] = output.g;

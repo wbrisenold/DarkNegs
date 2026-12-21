@@ -12,7 +12,7 @@ use crate::state::{self, ADJUSTMENT_GROUPS, Adjustment, Section};
 
 use super::facts::InspectorFacts;
 use super::output::{COLOR_SPACES, PREVIEW_SPACES, OutputFormat, QUALITY_RANGE, effective_space, percent};
-use super::schema::{Kind, More, NEGATIVE_SKIPS, Note, Row, RowId, When, rows, tone_channel};
+use super::schema::{Kind, More, NEGATIVE_SKIPS, Note, Row, RowId, When, rows, tone_channel, rows_with_panel_tabs};
 
 /// Which module headers are open.
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +39,7 @@ impl Expanded<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct InspectorUi<'a> {
     pub tab: Tab,
+    pub panel_tabs: &'a str,
     pub expanded: Expanded<'a>,
     pub decimal: char,
 }
@@ -152,7 +153,7 @@ pub fn count_words(count: usize) -> &'static str {
 
 /// Builds the view.
 pub fn build(facts: &InspectorFacts, ui: &InspectorUi) -> InspectorView {
-    let schema = rows();
+    let schema = rows_with_panel_tabs(ui.panel_tabs);
     let counts = Tab::ALL.map(|t| edits::count(t, facts));
     let total = if facts.has_source { counts.iter().sum() } else { 0 };
     let scanning = json::boolean(facts.value("io.scan_film"));
@@ -309,6 +310,14 @@ pub fn note_text(facts: &InspectorFacts, note: Note) -> String {
     match note {
         Note::Size => size_note(facts),
         Note::Brightness => facts.brightness.note().unwrap_or_default(),
+        Note::HighlightRecovery if facts.is_raw && facts.highlight_range_pixels > 0 => {
+            if facts.native_highlight_reconstruction {
+                format!("FlashRaw recovery active · {} pixels in highlight range", facts.highlight_range_pixels)
+            } else {
+                format!("Recovery unavailable · {} pixels in highlight range", facts.highlight_range_pixels)
+            }
+        }
+        Note::HighlightRecovery => String::new(),
         _ if negative.is_none() => String::new(),
         Note::NegativeBase => negative.map(|n| n.sentence.clone()).unwrap_or_default(),
         Note::NegativeWarning => negative.and_then(|n| n.warning).unwrap_or_default().into(),
@@ -398,7 +407,7 @@ pub fn slider_value(facts: &InspectorFacts, kind: &Kind) -> Option<(f64, f64, f6
 
 /// The section a section head titles, for its count and strike.
 fn section_of(title: &str) -> Option<Section> {
-    [Section::Camera, Section::Film, Section::Print, Section::Scan].into_iter().find(|&s| edits::section_title(s) == title)
+    [Section::Light, Section::Camera, Section::Film, Section::Print, Section::Scan].into_iter().find(|&s| edits::section_title(s) == title)
 }
 
 fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open: bool, group_off: &[bool], scanning: bool) -> RowView {

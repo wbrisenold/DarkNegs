@@ -1,4 +1,4 @@
-//! Canvas capsule (`NegsApp.swift:494-539`): Format, Compare, Frame and
+//! Canvas capsule: Format, Compare, Frame and
 //! History at the canvas's top right, the Mac's floating stock of controls.
 //! Format opens the film-format `ChoiceRow` and its menu, Compare the preview
 //! modes and the two saved-version slots, Frame a viewer-only border, History
@@ -13,7 +13,7 @@ use negs_app::state;
 use crate::NegsApp;
 use crate::theme_gpui::{GpuiTheme, hex_alpha};
 
-/// The Mac's `PreviewCompareMode` (`EditorModel.swift:168`), in its order.
+/// Preview/compare mode, in its order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PreviewCompare {
     #[default]
@@ -54,7 +54,7 @@ pub enum CapsuleMenu {
 }
 
 /// The capsule. The Mac shows it whenever a photograph is open and Crop is
-/// not (`NegsApp.swift:515-516`); there is no inspector or canvas-size rule.
+/// not; there is no inspector or canvas-size rule.
 pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let theme = &app.theme;
     let capsule = div()
@@ -204,7 +204,7 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                     div()
                         .absolute()
                         .top(px(78.0))
-                        // Swift centres these on the canvas; this element's
+                        // Centre these on canvas; this element's
                         // measured bounds run 35pt under the rail.
                         .left(px((canvas_w - 180.0) / 2.0 - 35.0))
                         .w(px(180.0))
@@ -220,7 +220,7 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
             overlay = overlay.child(three_up_labels(app, theme, cx));
         }
         // Showing a saved version outside Compare: its slot on the print
-        // (`NegsApp.swift`'s `VERSION n` capsule).
+        // (`VERSION n` capsule).
         PreviewCompare::Off => {
             overlay = overlay.child(version_badge(app, theme));
         }
@@ -836,7 +836,7 @@ fn version_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
 }
 
 /// `VERSION n` over the print while a saved version shows outside Compare
-/// (`NegsApp.swift:723`).
+/// (`VERSION n` capsule).
 fn version_badge(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
     let Some(slot) = app.model.preview_version_slot else {
         return div().into_any_element();

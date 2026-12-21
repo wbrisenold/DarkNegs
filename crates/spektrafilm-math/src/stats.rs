@@ -13,10 +13,14 @@ pub fn sample_poisson(rng: &mut impl Rng, lambda: f64) -> u32 {
     }
     if lambda > 30.0 {
         // Normal approximation: Poisson(λ) ≈ N(λ, λ)
-        let Ok(normal) = Normal::new(lambda, lambda.sqrt()) else { return 0 };
+        let Ok(normal) = Normal::new(lambda, lambda.sqrt()) else {
+            return 0;
+        };
         return normal.sample(rng).round().max(0.0) as u32;
     }
-    let Ok(poisson) = Poisson::new(lambda) else { return 0 };
+    let Ok(poisson) = Poisson::new(lambda) else {
+        return 0;
+    };
     poisson.sample(rng) as u32
 }
 
@@ -37,7 +41,9 @@ pub fn sample_binomial(rng: &mut impl Rng, n: u32, p: f64) -> u32 {
 
     if variance > 9.0 {
         // Normal approximation
-        let Ok(normal) = Normal::new(mean, variance.sqrt()) else { return 0 };
+        let Ok(normal) = Normal::new(mean, variance.sqrt()) else {
+            return 0;
+        };
         let v = normal.sample(rng).round();
         return v.clamp(0.0, nf) as u32;
     }
@@ -55,7 +61,9 @@ pub fn sample_binomial(rng: &mut impl Rng, n: u32, p: f64) -> u32 {
 /// Sample from `LogNormal` distribution with given mean and sigma of the log.
 #[inline]
 pub fn sample_lognormal(rng: &mut impl Rng, mu: f64, sigma: f64) -> f64 {
-    let Ok(normal) = Normal::new(mu, sigma) else { return mu.exp() };
+    let Ok(normal) = Normal::new(mu, sigma) else {
+        return mu.exp();
+    };
     normal.sample(rng).exp()
 }
 

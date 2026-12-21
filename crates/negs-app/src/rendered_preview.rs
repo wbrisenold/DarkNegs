@@ -14,11 +14,13 @@ use crate::engine::EnginePaths;
 use crate::state::EditState;
 
 const MAX_PIXELS: usize = 8192 * 8192 * 4;
+pub(crate) const FRAME_SCHEMA_VERSION: u16 = 2;
 
 /// One cached startup frame. Fields stay inside this crate: the model reads
 /// them through the cache, and no outside caller needs them.
 #[derive(Serialize, Deserialize)]
 pub struct Frame {
+    pub(crate) schema_version: u16,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) photo_width: f64,
@@ -30,11 +32,14 @@ pub struct Frame {
     pub(crate) working_width: f64,
     pub(crate) working_height: f64,
     pub(crate) raw: bool,
-    /// The helper's `display_color_space`; records from before it are sRGB.
-    #[serde(default)]
+    /// The helper's `display_color_space`.
     pub(crate) display_space: String,
     /// Shows the Lens corrections switch before the first render.
     pub(crate) lens_correction_supported: bool,
+    /// RAW highlight range pixels seen during decode.
+    pub(crate) highlight_range_pixels: usize,
+    /// Native decoder recovery flag.
+    pub(crate) native_highlight_reconstruction: bool,
     #[serde(skip)]
     pub(crate) pixels: Vec<u8>,
 }
@@ -148,7 +153,7 @@ fn read(file: &Path, key: &str) -> Result<Frame> {
     let bytes = std::fs::read(file)?;
     let end = bytes.iter().take(1_048_576).position(|&b| b == b'\n').ok_or_else(|| anyhow::anyhow!("Invalid cached preview header"))?;
     let Header { key: saved, mut frame, checksum: expected } = serde_json::from_slice(&bytes[..end])?;
-    ensure!(saved == key && (1..=8192).contains(&frame.width) && (1..=8192).contains(&frame.height), "Cached preview does not match");
+    ensure!(saved == key && frame.schema_version == FRAME_SCHEMA_VERSION && (1..=8192).contains(&frame.width) && (1..=8192).contains(&frame.height), "Cached preview does not match");
     ensure!(
         [frame.photo_width, frame.photo_height, frame.source_width, frame.source_height, frame.working_width, frame.working_height]
             .iter()
@@ -192,9 +197,9 @@ mod tests {
         let file = dir.join("frame.cache");
         let pixels = vec![1, 2, 3, 255, 30, 40, 50, 255];
         let frame = Frame {
-            width: 2, height: 1, photo_width: 4000.0, photo_height: 2000.0, source_width: 2000.0, source_height: 1000.0,
+            schema_version: FRAME_SCHEMA_VERSION, width: 2, height: 1, photo_width: 4000.0, photo_height: 2000.0, source_width: 2000.0, source_height: 1000.0,
             working_width: 8000.0, working_height: 4000.0, raw: true,
-            display_space: crate::picture::WIDE_DISPLAY_SPACE.into(), lens_correction_supported: true, pixels: pixels.clone(),
+            display_space: crate::picture::WIDE_DISPLAY_SPACE.into(), lens_correction_supported: true, highlight_range_pixels: 4, native_highlight_reconstruction: true, pixels: pixels.clone(),
         };
         let cache = RenderedPreviewCache::new(file.clone());
         cache.save("settings".into(), frame);
@@ -211,7 +216,10 @@ mod tests {
         *bytes.last_mut().unwrap() ^= 1;
         std::fs::write(&cached, &bytes).unwrap();
         assert!(read(&cached, "settings").is_err());
-        cache.save("settings".into(), loaded);
+        let mut wrong_schema = loaded;
+        wrong_schema.schema_version = 1;
+        write(&cached, "settings".into(), wrong_schema).unwrap();
+        assert!(read(&cached, "settings").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -228,13 +236,13 @@ mod tests {
         let cache = RenderedPreviewCache::new(dir.join("frame.cache"));
         let mut state = EditState::default();
         let first = key(&source, &state, &paths).unwrap();
-        let frame = Frame { width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
-            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, pixels: vec![1, 2, 3, 4] };
+        let frame = Frame { schema_version: FRAME_SCHEMA_VERSION, width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
+            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, highlight_range_pixels: 0, native_highlight_reconstruction: false, pixels: vec![1, 2, 3, 4] };
         cache.save(first.clone(), frame);
         state.params["changed"] = serde_json::json!(true);
         let second = key(&source, &state, &paths).unwrap();
-        cache.save(second.clone(), Frame { width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
-            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, pixels: vec![5, 6, 7, 8] });
+        cache.save(second.clone(), Frame { schema_version: FRAME_SCHEMA_VERSION, width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
+            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, highlight_range_pixels: 0, native_highlight_reconstruction: false, pixels: vec![5, 6, 7, 8] });
         cache.flush();
         assert_eq!(read(&entry(&cache.root, &first), &first).unwrap().pixels, vec![1, 2, 3, 4]);
         assert_eq!(read(&entry(&cache.root, &second), &second).unwrap().pixels, vec![5, 6, 7, 8]);

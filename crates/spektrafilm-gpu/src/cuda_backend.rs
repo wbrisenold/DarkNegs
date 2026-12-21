@@ -1405,6 +1405,34 @@ __device__ float cmax_lookup_g(float l_in, float h, const float* cmax, unsigned 
         + v11 * l_frac * h_frac;
 }
 
+__device__ float bhs_u4_unroll_g(float v) { if (v <= 0.0f) return v * 1.3333333f; if (v >= 1.0f) return 28.0f + (v - 1.0f) * 588.0f; return 1.4f * v / (1.05f - v); }
+__device__ float bhs_u4_roll_g(float v) { if (v <= 0.0f) return v * 0.75f; if (v >= 28.0f) return 1.0f + (v - 28.0f) / 588.0f; return 1.05f * v / (v + 1.4f); }
+__device__ float bhs_u4_curve_g(float d, float t, float reach) { if (d < t) return d; float p = 1.2f; float s = (reach - t) / powf(powf((1.0f - t) / (reach - t), -p) - 1.0f, 1.0f / p); float n = (d - t) / s; return t + s * n / powf(1.0f + powf(n, p), 1.0f / p); }
+__device__ float3 bhs_u4_compress_g(float3 rgb, const float* c, float amount, float threshold, float reach, unsigned int space, unsigned int show) {
+    float3 w = mv3_g(make_float3(c[22],c[23],c[24]), make_float3(c[25],c[26],c[27]), make_float3(c[28],c[29],c[30]), rgb);
+    float3 v = w;
+    if (space == 1u) v = mv3_g(make_float3(1.89861490f,-0.79217618f,-0.10643872f),make_float3(-0.16894879f,1.48897575f,-0.32002697f),make_float3(-0.12153916f,-0.31567585f,1.43721501f),w);
+    if (space == 2u) v = mv3_g(make_float3(1.70505099f,-0.62179212f,-0.08325887f),make_float3(-0.13025642f,1.14080474f,-0.01054832f),make_float3(-0.02400336f,-0.12896898f,1.15297233f),w);
+    float3 src = v;
+    if (space == 0u) src = make_float3(bhs_u4_unroll_g(src.x),bhs_u4_unroll_g(src.y),bhs_u4_unroll_g(src.z));
+    float peak = fmaxf(src.x,fmaxf(src.y,src.z)); float3 out = src;
+    if (amount != 0.0f && peak > 1.0e-6f) {
+        float dx=bhs_u4_curve_g((peak-src.x)/peak,threshold,reach), dy=bhs_u4_curve_g((peak-src.y)/peak,threshold,reach), dz=bhs_u4_curve_g((peak-src.z)/peak,threshold,reach);
+        out=make_float3(src.x+(peak-dx*peak-src.x)*amount,src.y+(peak-dy*peak-src.y)*amount,src.z+(peak-dz*peak-src.z)*amount);
+    }
+    if (show != 0u && fabsf(out.x-src.x)+fabsf(out.y-src.y)+fabsf(out.z-src.z)>0.002f*fmaxf(peak,0.01f)) {
+        float3 m=make_float3(bhs_u4_unroll_g(powf(0.92f,2.4f)),bhs_u4_unroll_g(powf(0.12f,2.4f)),bhs_u4_unroll_g(powf(0.80f,2.4f)));
+        if (space==0u) m=make_float3(bhs_u4_roll_g(m.x),bhs_u4_roll_g(m.y),bhs_u4_roll_g(m.z));
+        if (space==1u) m=mv3_g(make_float3(0.56276746f,0.32351659f,0.11371596f),make_float3(0.07775464f,0.74957735f,0.17266802f),make_float3(0.06466920f,0.19199869f,0.74333211f),m);
+        if (space==2u) m=mv3_g(make_float3(0.61309740f,0.33952315f,0.04737945f),make_float3(0.07019372f,0.91635388f,0.01345240f),make_float3(0.02061559f,0.10956977f,0.86981463f),m);
+        return mv3_g(make_float3(c[31],c[32],c[33]),make_float3(c[34],c[35],c[36]),make_float3(c[37],c[38],c[39]),m);
+    }
+    if (space==0u) w=make_float3(bhs_u4_roll_g(out.x),bhs_u4_roll_g(out.y),bhs_u4_roll_g(out.z));
+    if (space==1u) w=mv3_g(make_float3(0.56276746f,0.32351659f,0.11371596f),make_float3(0.07775464f,0.74957735f,0.17266802f),make_float3(0.06466920f,0.19199869f,0.74333211f),out);
+    if (space==2u) w=mv3_g(make_float3(0.61309740f,0.33952315f,0.04737945f),make_float3(0.07019372f,0.91635388f,0.01345240f),make_float3(0.02061559f,0.10956977f,0.86981463f),out);
+    return mv3_g(make_float3(c[31],c[32],c[33]),make_float3(c[34],c[35],c[36]),make_float3(c[37],c[38],c[39]),w);
+}
+
 extern "C" __global__ void gamut_compress_kernel(
     float* __restrict__ img,
     unsigned int n_pixels,
@@ -1423,14 +1451,18 @@ extern "C" __global__ void gamut_compress_kernel(
     float l_max,
     const float* __restrict__ cmax,
     // Output colourspace: RGB->XYZ (9), XYZ->RGB (9), CAM16 D_RGB (3), A_w.
-    const float* __restrict__ colour
+    const float* __restrict__ colour,
+    float u4_amount, float u4_threshold, float u4_reach,
+    unsigned int u4_space, unsigned int u4_show
 ) {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= n_pixels) return;
     unsigned int base = idx * 3u;
     float3 rgb = make_float3(img[base], img[base + 1u], img[base + 2u]);
     float3 out;
-    if (mode == 0u) {
+    if (mode == 4u) {
+        out = bhs_u4_compress_g(rgb, colour, u4_amount, u4_threshold, u4_reach, u4_space, u4_show);
+    } else if (mode == 0u) {
         float ach = fmaxf(rgb.x, fmaxf(rgb.y, rgb.z));
         if (ach <= 1e-12f) {
             out = rgb;
@@ -2194,8 +2226,24 @@ impl CudaBackend {
             .copied()
             .chain(gp.cam16_d_rgb)
             .chain([gp.cam16_a_w])
+            .chain(gp.bhs_u4.into_iter().flat_map(|u| {
+                u.output_to_working
+                    .into_iter()
+                    .flatten()
+                    .chain(u.working_to_output.into_iter().flatten())
+            }))
             .collect();
         let colour_dev = self.stream.clone_htod(&colour)?;
+        let u4 = gp.bhs_u4.unwrap_or(crate::BhsU4GpuParams {
+            amount: 0.0,
+            threshold: 0.8,
+            reach: 1.4,
+            working_space: 0,
+            show_affected: false,
+            output_to_working: [[0.0; 3]; 3],
+            working_to_output: [[0.0; 3]; 3],
+        });
+        let u4_show = u32::from(u4.show_affected);
         let light = gp.lightness.unwrap_or([0.0, 1.0, 1.0]);
         let light_enable = if gp.lightness.is_some() { 1u32 } else { 0u32 };
         let mut launch = self.stream.launch_builder(&self.gamut_kernel);
@@ -2217,6 +2265,12 @@ impl CudaBackend {
             .arg(&gp.l_max)
             .arg(&cmax_dev)
             .arg(&colour_dev);
+        launch
+            .arg(&u4.amount)
+            .arg(&u4.threshold)
+            .arg(&u4.reach)
+            .arg(&u4.working_space)
+            .arg(&u4_show);
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }

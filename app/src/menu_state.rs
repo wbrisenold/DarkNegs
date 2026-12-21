@@ -116,10 +116,10 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return on(model.can_export_lut());
     }
     if is!(OpenInLightroom) {
-        return on(model.can_open_in_lightroom(negs_app::lightroom::Kind::Cloud));
+        return on(model.can_open_in_lightroom(negs_app::handoff::Kind::Cloud));
     }
     if is!(OpenInLightroomClassic) {
-        return on(model.can_open_in_lightroom(negs_app::lightroom::Kind::Classic));
+        return on(model.can_open_in_lightroom(negs_app::handoff::Kind::Classic));
     }
     if is!(NewPreset) || is!(ImportPresets) {
         return on(model.can_change_presets());
@@ -209,7 +209,9 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return tick(library.is_some(), model.prefs.library.advance_after_rating);
     }
     if is!(ClearFilter) {
-        return on(model.library_filter().active());
+        return on(model.library_filter().active()
+            || model.browse.has_scope()
+            || model.browse.has_review_filters());
     }
     if is!(ToggleFilmstrip) {
         return tick(true, model.prefs.filmstrip_visible);

@@ -1547,6 +1547,7 @@ name = "negs-library"
 version = "0.21.0"
 dependencies = [
  "duckdb",
+ "rand",
 ]
 
 [[package]]
@@ -2206,6 +2207,7 @@ dependencies = [
  "flashraw",
  "flate2",
  "image",
+ "rand",
  "rawler",
  "rayon",
  "serde",

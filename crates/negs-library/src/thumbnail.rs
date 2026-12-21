@@ -1,14 +1,17 @@
 //! The names edited thumbnails are filed under (`PhotoSidecar.look`,
 //! `EditedThumbnailStore.key`).
 
-use crate::json::{swift_double_description, Json};
+use crate::json::{Json, swift_double_description};
 use crate::sha256::digest16;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Identifies how stored edits develop: a hash of them and the table
 /// they're stored against. The same on every platform for the same file.
 pub fn look(edits: &Json, defaults_version: i64) -> String {
-    let both = Json::from_pairs([("defaultsVersion", Json::from(defaults_version)), ("edits", edits.clone())]);
+    let both = Json::from_pairs([
+        ("defaultsVersion", Json::from(defaults_version)),
+        ("edits", edits.clone()),
+    ]);
     digest16(both.to_compact_sorted().as_bytes())
 }
 
@@ -19,7 +22,11 @@ pub fn look(edits: &Json, defaults_version: i64) -> String {
 /// encoding); thumbnails are a cache per machine.
 pub fn unedited_look(state: &crate::EditState) -> String {
     let mut plain = state.user_edits();
-    for path in [crate::edits::IMAGE_SIZE_PATH, "io.output_color_space", "io.output_cctf_encoding"] {
+    for path in [
+        crate::edits::IMAGE_SIZE_PATH,
+        "io.output_color_space",
+        "io.output_cctf_encoding",
+    ] {
         plain.params.set_at(path, Json::Null);
     }
     let edits = Json::from_pairs([
@@ -30,7 +37,11 @@ pub fn unedited_look(state: &crate::EditState) -> String {
         ("border", plain.border),
         ("match", Json::Bool(plain.brightness_match.is_some())),
     ]);
-    digest16(Json::from_pairs([("unedited", edits)]).to_compact_sorted().as_bytes())
+    digest16(
+        Json::from_pairs([("unedited", edits)])
+            .to_compact_sorted()
+            .as_bytes(),
+    )
 }
 
 /// Seconds since 1970, as `Date.timeIntervalSince1970`.
@@ -46,23 +57,46 @@ pub fn seconds_since_1970(time: SystemTime) -> f64 {
 /// the engine (`EditedThumbnailStore.key`). `path` is the photograph's own
 /// file; `engine` identifies the helper and its data. Thumbnails are a
 /// cache per machine, so the path and time are this machine's.
-pub fn key(path: &str, size: Option<u64>, modified: f64, variant: Option<&str>, look: &str, engine: &str) -> String {
-    let text = format!("1|{path}|{}|{look}|{engine}", metadata_fields(size, modified, variant));
+pub fn key(
+    path: &str,
+    size: Option<u64>,
+    modified: f64,
+    variant: Option<&str>,
+    look: &str,
+    engine: &str,
+) -> String {
+    let text = format!(
+        "1|{path}|{}|{look}|{engine}",
+        metadata_fields(size, modified, variant)
+    );
     digest16(text.as_bytes())
 }
 
 /// The same under any engine: a link to the last one saved, which stands
 /// in after an update until the photograph is developed again
 /// (`EditedThumbnailStore.looseKey`).
-pub fn loose_key(path: &str, size: Option<u64>, modified: f64, variant: Option<&str>, look: &str) -> String {
-    let text = format!("loose|1|{path}|{}|{look}", metadata_fields(size, modified, variant));
+pub fn loose_key(
+    path: &str,
+    size: Option<u64>,
+    modified: f64,
+    variant: Option<&str>,
+    look: &str,
+) -> String {
+    let text = format!(
+        "loose|1|{path}|{}|{look}",
+        metadata_fields(size, modified, variant)
+    );
     digest16(text.as_bytes())
 }
 
 /// The size, modified date and variant fields both names share.
 fn metadata_fields(size: Option<u64>, modified: f64, variant: Option<&str>) -> String {
     let size = size.and_then(|s| i64::try_from(s).ok()).unwrap_or(-1);
-    format!("{size}|{}|{}", swift_double_description(modified), variant.unwrap_or(""))
+    format!(
+        "{size}|{}|{}",
+        swift_double_description(modified),
+        variant.unwrap_or("")
+    )
 }
 
 #[cfg(test)]
@@ -72,11 +106,51 @@ mod tests {
     #[test]
     fn names_as_the_mac_gives_them() {
         // Made by the macOS code (CryptoKit, JSONEncoder) on the same inputs.
-        let edited = Json::parse(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/sidecar-fixtures/edited.negs")).unwrap()).unwrap();
-        assert_eq!(look(edited.at("variants.0.edits"), 1), "985b4de09687919077268fdaea434fc5");
-        let unknown = Json::parse(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/sidecar-fixtures/unknown-keys.negs")).unwrap()).unwrap();
-        assert_eq!(look(unknown.at("variants.0.edits"), 1), "22852722f050561828671317f713a2dd");
-        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24_117_248), 1_731_859_200.123_456, Some("a1"), "0123abcd", "stamp"), "05cf6e41a8da7e01edd4224ba2e67fba");
-        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24_117_248), 1_731_859_200.0, None, "0123abcd", "stamp"), "6ef3fce8782ef750c9b799f8fe36ae52");
+        let edited = Json::parse(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/sidecar-fixtures/edited.negs"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            look(edited.at("variants.0.edits"), 1),
+            "985b4de09687919077268fdaea434fc5"
+        );
+        let unknown = Json::parse(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/sidecar-fixtures/unknown-keys.negs"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            look(unknown.at("variants.0.edits"), 1),
+            "22852722f050561828671317f713a2dd"
+        );
+        assert_eq!(
+            key(
+                "/Users/x/IMG_0412.CR3",
+                Some(24_117_248),
+                1_731_859_200.123_456,
+                Some("a1"),
+                "0123abcd",
+                "stamp"
+            ),
+            "05cf6e41a8da7e01edd4224ba2e67fba"
+        );
+        assert_eq!(
+            key(
+                "/Users/x/IMG_0412.CR3",
+                Some(24_117_248),
+                1_731_859_200.0,
+                None,
+                "0123abcd",
+                "stamp"
+            ),
+            "6ef3fce8782ef750c9b799f8fe36ae52"
+        );
     }
 }

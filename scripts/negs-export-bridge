@@ -11,15 +11,20 @@ job=$(mktemp -d "${TMPDIR:-/tmp}/negs-export-bridge.XXXXXX")
 trap 'rm -rf "$job"' EXIT
 
 [[ "${1:-}" == process ]] || { echo "bridge expects spektrafilm process command" >&2; exit 2; }
-source=${2:?missing input photo}
-link="$job/input.${source##*.}"
-ln -s -- "$source" "$link"
+source=$(realpath -- "${2:?missing input photo}")
 shift 2
+base=${source##*/}
+ext=
+[[ "$base" == *.* ]] && ext=${base##*.}
+link="$job/input${ext:+.$ext}"
+ln -s -- "$source" "$link"
 
-exec env \
+status=0
+env \
   SPEKTRAFILM_ROOT="$root" \
   SPEKTRAFILM_DATA_DIR="${SPEKTRAFILM_DATA_DIR:-$root/data}" \
   SPEKTRAFILM_BACKEND=wgpu \
   SPEKTRAFILM_REQUIRE_GPU=1 \
   NEGS_EXPORT_WORKER=1 \
-  "$worker" process "$link" "$@"
+  "$worker" process "$link" "$@" || status=$?
+exit "$status"

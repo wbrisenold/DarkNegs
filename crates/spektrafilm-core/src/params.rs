@@ -806,10 +806,7 @@ impl RenderLook {
     /// Whether this look replaces the scan's output rendering transform, so
     /// the pipeline must keep the scan linear and apply it on the CPU.
     pub fn replaces_output_transform(self) -> bool {
-        matches!(
-            self,
-            Self::BlenderAgxBase | Self::ReferentAgx
-        )
+        matches!(self, Self::BlenderAgxBase | Self::ReferentAgx)
     }
 }
 
@@ -1009,6 +1006,35 @@ pub struct OutputGamutCompressParams {
     pub knee: [f32; 3],
     #[serde(default = "default_gamut_lightness")]
     pub lightness_compression: Option<[f32; 3]>,
+    #[serde(default)]
+    pub bhs_u4: BhsU4Params,
+}
+
+/// BHS Pro U4 controls; active when output gamut algorithm is `bhs_u4`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BhsU4Params {
+    #[serde(default = "default_bhs_u4_working_space")]
+    pub working_space: String,
+    #[serde(default = "default_bhs_u4_amount")]
+    pub amount: f32,
+    #[serde(default = "default_bhs_u4_threshold")]
+    pub threshold: f32,
+    #[serde(default = "default_bhs_u4_reach")]
+    pub reach: f32,
+    #[serde(default)]
+    pub show_affected: bool,
+}
+
+impl Default for BhsU4Params {
+    fn default() -> Self {
+        Self {
+            working_space: default_bhs_u4_working_space(),
+            amount: default_bhs_u4_amount(),
+            threshold: default_bhs_u4_threshold(),
+            reach: default_bhs_u4_reach(),
+            show_affected: false,
+        }
+    }
 }
 
 impl Default for OutputGamutCompressParams {
@@ -1017,8 +1043,22 @@ impl Default for OutputGamutCompressParams {
             algorithm: default_oklch(),
             knee: default_output_gamut_knee(),
             lightness_compression: default_gamut_lightness(),
+            bhs_u4: BhsU4Params::default(),
         }
     }
+}
+
+fn default_bhs_u4_working_space() -> String {
+    "rec709".into()
+}
+fn default_bhs_u4_amount() -> f32 {
+    1.0
+}
+fn default_bhs_u4_threshold() -> f32 {
+    0.80
+}
+fn default_bhs_u4_reach() -> f32 {
+    1.40
 }
 
 fn default_xy() -> String {
@@ -1217,7 +1257,11 @@ impl RuntimeParams {
         let defaults = serde_json::to_value(Self::default()).expect("RuntimeParams serializes");
         let mut paths = Vec::new();
         walk(&defaults, "", &mut paths);
-        paths.extend(NULLABLE_WITH_VALUE.iter().map(std::string::ToString::to_string));
+        paths.extend(
+            NULLABLE_WITH_VALUE
+                .iter()
+                .map(std::string::ToString::to_string),
+        );
         paths.sort();
         paths
     }
@@ -1312,6 +1356,32 @@ mod input_interpretation_tests {
     use super::*;
     use serde_json::json;
     use spektrafilm_io::InputMode;
+
+    #[test]
+    fn bhs_u4_defaults_and_sidecar_roundtrip() {
+        let params: RuntimeParams = serde_json::from_value(json!({
+            "io": {"output_gamut_compress": {"algorithm": "bhs_u4"}}
+        }))
+        .unwrap();
+        assert_eq!(
+            params.io.output_gamut_compress.bhs_u4.working_space,
+            "rec709"
+        );
+        assert_eq!(params.io.output_gamut_compress.bhs_u4.amount, 1.0);
+        assert_eq!(params.io.output_gamut_compress.bhs_u4.threshold, 0.80);
+        assert_eq!(params.io.output_gamut_compress.bhs_u4.reach, 1.40);
+
+        let saved = serde_json::to_value(params).unwrap();
+        let restored: RuntimeParams = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            restored.io.output_gamut_compress.bhs_u4.show_affected,
+            false
+        );
+        assert_eq!(
+            saved["io"]["output_gamut_compress"]["bhs_u4"]["working_space"],
+            "rec709"
+        );
+    }
 
     #[test]
     fn removed_3dcf_sidecars_fall_back_to_original_output() {

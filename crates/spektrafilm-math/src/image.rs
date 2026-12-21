@@ -51,7 +51,11 @@ impl ImageBuf {
     /// stage that must keep the size it was given.
     #[track_caller]
     pub fn assert_size(&self, width: u32, height: u32) {
-        assert_eq!((self.width, self.height), (width, height), "stage changed the image size");
+        assert_eq!(
+            (self.width, self.height),
+            (width, height),
+            "stage changed the image size"
+        );
         self.assert_layout();
     }
 
@@ -297,7 +301,11 @@ mod tests {
                 img.set(
                     x,
                     y,
-                    [from_f64(f64::from(x)), from_f64(f64::from(y)), from_f64(0.0)],
+                    [
+                        from_f64(f64::from(x)),
+                        from_f64(f64::from(y)),
+                        from_f64(0.0),
+                    ],
                 );
             }
         }
@@ -353,8 +361,15 @@ mod tests {
         // Every turn of the flipped image is the mirror, then the turn.
         for turns in -4..8 {
             let mirrored = coord_img().flipped_rotated_cw(true, 0);
-            assert_eq!(coord_img().flipped_rotated_cw(true, turns).data, mirrored.rotated_cw(turns).data, "{turns}");
-            assert_eq!(coord_img().flipped_rotated_cw(false, turns).data, coord_img().rotated_cw(turns).data);
+            assert_eq!(
+                coord_img().flipped_rotated_cw(true, turns).data,
+                mirrored.rotated_cw(turns).data,
+                "{turns}"
+            );
+            assert_eq!(
+                coord_img().flipped_rotated_cw(false, turns).data,
+                coord_img().rotated_cw(turns).data
+            );
         }
         // A mirror top to bottom is a flip and a half turn, pixel for pixel.
         let v = coord_img().flipped_rotated_cw(true, 2);

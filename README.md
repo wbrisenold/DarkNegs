@@ -17,11 +17,12 @@ On top of the shared Negs film engine and editor, this fork adds:
 | --- | --- | --- |
 | Folder Library and culling | Recursive folder library, search, filter chips, mosaic/grid, selection bar, Review page, Statistics page, in-place OpenPhotoCull analysis, duplicate and scene grouping, Pick Best, cull thresholds | [Library and culling](#library-and-culling) |
 | Editable masks | Brush, Subject, Background, Sky, depth near/middle/far, Select object, Heal, Clone and Erase with mask layers, feather, expand, range and per-mask adjustments | [Masks and retouch](#masks-and-retouch) |
-| Retouch panel | Optional RapidRetouch sidecar with 35 skin, eye, mouth, dodge and burn controls | [Masks and retouch](#masks-and-retouch) |
+| Retouch panel | Paused while native processing is rebuilt; legacy sidecar values removed | [Masks and retouch](#masks-and-retouch) |
 | Colour shapers | Skin Shaper, Elastic Colour, Hue Shaper and Split Tone controls | [Film, print and colour](#film-print-and-colour) |
 | Output looks and Film Expand | AgX · Blender Base and AgX · Referent Hue output looks; Expand black point, white point and colour mode | [Film, print and colour](#film-print-and-colour) |
 | Saved versions and compare | Two saved versions per photograph, wipe and three-up compare, resume editing a version, export the active version | [Finishing](#finishing-crop-versions-history-presets) |
 | Crop guides and global reset | Rule-of-thirds, golden, fifths, diagonal and centre guides; Auto Find Level; global reset keep groups and saved baseline | [Finishing](#finishing-crop-versions-history-presets) |
+| Photo diagnostic scopes | Clipping, false colour, saturation, skin and neutral overlays; ten BHS U2 views with Rec.709, DaVinci WG and ACEScct interpretation | [Film, print and colour](#film-print-and-colour) |
 | Export Studio and Save Preview | Shared grouped format renderer, nine social frame tiles, exact finished-frame preview, batch progress and completion, Save Preview | [Export Studio and Save Preview](#export-studio-and-save-preview) |
 
 ## Gallery
@@ -48,6 +49,10 @@ tile to open the full-size image. The capture record is in
 | :---: | :---: | :---: |
 | <a href="docs/screenshots/readme/develop-light.jpg"><img src="docs/screenshots/readme/develop-light.jpg" width="255" alt="Light tab with brightness, tone, AgX Look, detail, silver retention and Film Expand controls"></a> | <a href="docs/screenshots/readme/develop-colour.jpg"><img src="docs/screenshots/readme/develop-colour.jpg" width="255" alt="Colour tab with Color Boost, Saturation, Skin Shaper and Elastic Colour controls"></a> | <a href="docs/screenshots/readme/develop-output-look.jpg"><img src="docs/screenshots/readme/develop-output-look.jpg" width="255" alt="Output look menu with Original Tone, AgX Blender Base and AgX Referent Hue over Morning Coast sample"></a> |
 | **Light tab**<br>Brightness, tone with AgX Look, detail, silver retention and Film Expand | **Colour tab**<br>Color Boost, Saturation, Skin Shaper and Elastic Colour | **Output Transform**<br>Original Tone, AgX · Blender Base and AgX · Referent Hue |
+| <a href="docs/screenshots/readme/develop-white-balance.jpg"><img src="docs/screenshots/readme/develop-white-balance.jpg" width="255" alt="Light tab explains white balance is available for camera RAW files and already baked into RGB files"></a> | | |
+| **RAW White Balance**<br>Camera RAW-only correction; RGB files retain embedded white balance | | |
+| <a href="docs/screenshots/readme/develop-u2-gamut.png"><img src="docs/screenshots/readme/develop-u2-gamut.png" width="255" alt="U2 Gamut Warning view with yellow near-gamut pixels on monochrome developed photograph"></a> | | |
+| **U2 Gamut Warning**<br>Yellow marks near-gamut colors; magenta marks negative converted channels | | |
 | <a href="docs/screenshots/readme/develop-film.jpg"><img src="docs/screenshots/readme/develop-film.jpg" width="255" alt="Film tab with film exposure, format, curves, grain, halation, DIR couplers and print controls"></a> | <a href="docs/screenshots/readme/develop-film-stocks.jpg"><img src="docs/screenshots/readme/develop-film-stocks.jpg" width="255" alt="Film stock menu listing Kodak, Fujifilm, CineStill, Harman, Lomography and Agfa stocks"></a> | <a href="docs/screenshots/readme/develop-paper-stocks.jpg"><img src="docs/screenshots/readme/develop-paper-stocks.jpg" width="255" alt="Paper stock menu listing colour papers, motion picture print films and black-and-white papers"></a> |
 | **Film tab**<br>Film exposure, format, curves, grain, halation, DIR couplers and print controls | **Film stocks**<br>Kodak, Fujifilm, CineStill, Harman, Lomography, Agfa and more | **Paper stocks**<br>Colour papers, motion picture print films and black-and-white papers |
 
@@ -57,8 +62,8 @@ tile to open the full-size image. The capture record is in
 | :---: | :---: | :---: |
 | <a href="docs/screenshots/readme/masks-panel.jpg"><img src="docs/screenshots/readme/masks-panel.jpg" width="255" alt="Masks panel with New brush, Subject, Background, Sky, People and Depth near, mid and far controls"></a> | <a href="docs/screenshots/readme/masks-sky.jpg"><img src="docs/screenshots/readme/masks-sky.jpg" width="255" alt="Sky mask orange overlay on Morning Coast with sky mask layer and actions"></a> | <a href="docs/screenshots/readme/masks-edge-range.jpg"><img src="docs/screenshots/readme/masks-edge-range.jpg" width="255" alt="Mask edge and range controls with feather, expand, luminance and hue range and per-mask adjustments"></a> |
 | **Mask sources**<br>New brush, Subject, Background, Sky, People and Depth near/middle/far | **Sky mask**<br>Sky estimate overlay with mask layers and per-layer actions | **Edge, range and adjustments**<br>Feather, expand, luminance and hue range, exposure, temperature, tint and saturation |
-| <a href="docs/screenshots/readme/masks-object-brush-repair.jpg"><img src="docs/screenshots/readme/masks-object-brush-repair.jpg" width="255" alt="Mask Select object, Brush add and erase, Overlay and Repair Erase, Heal and Clone controls"></a> | <a href="docs/screenshots/readme/develop-retouch.jpg"><img src="docs/screenshots/readme/develop-retouch.jpg" width="255" alt="Retouch tab with optional RapidRetouch skin, wrinkles, eyes and mouth controls before sidecar setup"></a> | |
-| **Select object, brush and repair**<br>Select object prompt controls (SAM 2.1), brush add/erase, overlay opacity and Repair controls | **Retouch tab**<br>Optional RapidRetouch sidecar with skin, wrinkles, eyes, mouth, dodge and burn controls (shown before sidecar setup) | |
+| <a href="docs/screenshots/readme/masks-object-brush-repair.jpg"><img src="docs/screenshots/readme/masks-object-brush-repair.jpg" width="255" alt="Mask Select object, Brush add and erase, Overlay and Repair Erase, Heal and Clone controls"></a> | <a href="docs/screenshots/readme/develop-retouch.jpg"><img src="docs/screenshots/readme/develop-retouch.jpg" width="255" alt="Retouch tab paused while native processing is rebuilt"></a> | |
+| **Select object, brush and repair**<br>Select object prompt controls (SAM 2.1), brush add/erase, overlay opacity and Repair controls | **Retouch tab**<br>Paused; legacy Retouch values removed from photo sidecars | |
 
 ### Finishing: crop, versions, history, presets
 
@@ -89,8 +94,8 @@ tile to open the full-size image. The capture record is in
 
 ## Status
 
-Library, culling, Develop, masks, Retouch (when installed) and Photos export are
-present in this checkout. Carousel export is in progress. The canonical state
+Library, culling, Develop, masks and Photos export are present. Retouch is
+paused; its legacy sidecar values are removed. Carousel export is in progress. The canonical state
 table, kept current from the source, is [STATUS.md](STATUS.md).
 
 The state is source-derived. UI checks run locally in isolated headless Sway; a
@@ -119,9 +124,10 @@ build or a test is not a screen pass. The gallery above records one such pass.
   Clone use a nearby-source patch; there is no LaMa inpainting. See
   [ONNX models](docs/onnx-models.md) and the
   [parity notes](docs/specs/linux-feature-parity.md).
-- **White balance.** The pad sets temperature and tint; **Pick** reads a
-  neutral patch from the RAW. There is no camera-preset row or custom
-  white-balance wheel.
+- **White balance.** RAW controls include As Shot, Daylight, Tungsten, Flash,
+  CAT16, neutral picking, exact Kelvin/tint entry, and WB copy/paste. Camera
+  maker-specific preset lists are not exposed. RGB files keep embedded white
+  balance and show an explanation in place of RAW controls.
 - **Colour density.** The engine carries the fork's cone-space ME deSatch
   density operator ([ME deSatch notice](docs/me-desatch-notice.md)); the Linux
   inspector does not expose its sliders yet.
@@ -168,9 +174,8 @@ Optional models are not in the repository:
 - Masks: download SAM 2.1 and BEN3 in Settings › AI Models, or put
   `mobile_sam_vit_t.onnx`, `u2net.onnx` or `depth_anything.onnx` where the app
   can find them. See [ONNX models](docs/onnx-models.md).
-- Retouch: run [`scripts/setup_retouch.sh`](scripts/setup_retouch.sh). It
-  installs the RapidRetouch sidecar and its four models. See
-  [Retouch](docs/retouch.md).
+- Masks › Erase uses optional RapidRetouch runtime. Retouch panel and exports
+  stay paused until native processing is ready. See [Retouch](docs/retouch.md).
 
 ## Features
 
@@ -203,7 +208,7 @@ to `.negs` sidecars.
 | Output look: Original Tone, AgX · Blender Base, AgX · Referent Hue | [Referent LUT](data/luts/referent/README.md), [Colour management](docs/colour-management.md) |
 | Film Expand, crop, guides, straighten, borders, print on sheet | [negs-app](docs/codebase/negs-app.md), [border textures](data/borders/README.md) |
 | Masks: subject, background, sky, depth, paint, heal, clone, erase (partial) | [ONNX models](docs/onnx-models.md), [Retouch studio](docs/specs/retouch-studio.md) |
-| Retouch tab (optional RapidRetouch sidecar) | [Retouch](docs/retouch.md) |
+| Retouch tab (paused) | [Retouch](docs/retouch.md) |
 | Scopes and overlays | [negs-scopes](crates/negs-scopes/README.md), [scopes in the app](docs/codebase/negs-app.md#scopes-and-overlays) |
 | Presets: import, export, apply | [Presets design](docs/presets-design.md) |
 | History: named steps, current marker, jump to a step | [Edit history](docs/specs/edit-history.md) |
@@ -294,8 +299,8 @@ AGPL-3.0-only. The GPL-3.0 text is in `LICENSE-GPL-3.0`.
   [data/borders/README.md](data/borders/README.md).
 - The Referent viewing LUT is by Cullen Kelly Color, embedded with attribution;
   see [data/luts/referent/README.md](data/luts/referent/README.md).
-- Retouch drives the optional RapidRetouch sidecar (AGPL-3.0-only). It is a
-  separate program, not part of this repository.
+- Masks › Erase can call optional RapidRetouch sidecar (AGPL-3.0-only). It is a
+  separate program, not part of this repository. Retouch sliders are paused.
 - Film and paper profile data is CC BY-SA 4.0. Spektrafilm, Fotufilm and
   manufacturer-datasheet sources and changes are listed in
   [data/CHANGELOG.txt](data/CHANGELOG.txt) and

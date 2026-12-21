@@ -44,7 +44,10 @@ fn a_kept_film_side_gives_way_to_a_render_that_needs_its_memory() {
     // applies, from an admission budget lowered to 1 GiB.
     unsafe {
         std::env::remove_var("SPEKTRAFILM_FILM_CACHE");
-        std::env::set_var("SPEKTRAFILM_WGPU_MEMORY_LIMIT_MB", (LIMIT / MIB).to_string());
+        std::env::set_var(
+            "SPEKTRAFILM_WGPU_MEMORY_LIMIT_MB",
+            (LIMIT / MIB).to_string(),
+        );
     }
     let Some(gpu) = WgpuBackend::new() else {
         eprintln!("no GPU adapter available; skipping the film-side admission test");
@@ -64,28 +67,53 @@ fn a_kept_film_side_gives_way_to_a_render_that_needs_its_memory() {
         .with_film_cache(0, 1)
     };
     let source = image(1024, 1024);
-    pipeline().process_resident_borrowed(&source, &gpu).expect("resident render");
+    pipeline()
+        .process_resident_borrowed(&source, &gpu)
+        .expect("resident render");
     let kept = gpu.film_cache_bytes();
-    assert_eq!(kept, 1024 * 1024 * 12, "a 12 MiB film side fits the default budget, 128 MiB");
+    assert_eq!(
+        kept,
+        1024 * 1024 * 12,
+        "a 12 MiB film side fits the default budget, 128 MiB"
+    );
     let hits = gpu.film_cache_hits();
-    pipeline().process_resident_borrowed(&source, &gpu).expect("resident render");
+    pipeline()
+        .process_resident_borrowed(&source, &gpu)
+        .expect("resident render");
     assert_eq!(gpu.film_cache_hits(), hits + 1, "and is reused");
 
     // Too big even alone: refused, and the kept film side stays.
     let (w, h) = tallest(LIMIT);
     assert!(gpu.image_capacity(w, h + 1).is_err());
-    assert_eq!(gpu.film_cache_bytes(), kept, "a refused render lets nothing go");
+    assert_eq!(
+        gpu.film_cache_bytes(),
+        kept,
+        "a refused render lets nothing go"
+    );
     // Fits beside the kept film side: it stays.
     let (w, h) = tallest(LIMIT - kept);
     assert!(gpu.image_capacity(w, h).is_ok());
-    assert_eq!(gpu.film_cache_bytes(), kept, "a render that fits beside it keeps it");
+    assert_eq!(
+        gpu.film_cache_bytes(),
+        kept,
+        "a render that fits beside it keeps it"
+    );
     // Fits only without it: admitted, and the film side is let go.
     assert!(estimate(w, h + 1) <= LIMIT);
-    assert!(gpu.image_capacity(w, h + 1).is_ok(), "admitted once the film side is gone");
+    assert!(
+        gpu.image_capacity(w, h + 1).is_ok(),
+        "admitted once the film side is gone"
+    );
     assert_eq!(gpu.film_cache_bytes(), 0, "the film side gave way");
 
     // The next render misses and keeps it again.
-    pipeline().process_resident_borrowed(&source, &gpu).expect("resident render");
-    assert_eq!(gpu.film_cache_hits(), hits + 1, "a released film side was reused");
+    pipeline()
+        .process_resident_borrowed(&source, &gpu)
+        .expect("resident render");
+    assert_eq!(
+        gpu.film_cache_hits(),
+        hits + 1,
+        "a released film side was reused"
+    );
     assert_eq!(gpu.film_cache_bytes(), kept, "kept again");
 }

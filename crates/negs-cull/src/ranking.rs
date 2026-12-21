@@ -37,9 +37,14 @@ pub fn score(metrics: RankMetrics) -> f64 {
 
 /// Return top `count` frames independently for each group.
 pub fn top_per_group<T: Clone>(items: &[RankItem<T>], count: usize) -> Vec<RankItem<T>> {
-    if count == 0 { return Vec::new(); }
-    let mut groups: std::collections::BTreeMap<&str, Vec<&RankItem<T>>> = std::collections::BTreeMap::new();
-    for item in items { groups.entry(item.group.as_str()).or_default().push(item); }
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut groups: std::collections::BTreeMap<&str, Vec<&RankItem<T>>> =
+        std::collections::BTreeMap::new();
+    for item in items {
+        groups.entry(item.group.as_str()).or_default().push(item);
+    }
     let mut result = Vec::new();
     for group in groups.values_mut() {
         group.sort_by(|a, b| score(b.metrics).total_cmp(&score(a.metrics)));
@@ -51,8 +56,11 @@ pub fn top_per_group<T: Clone>(items: &[RankItem<T>], count: usize) -> Vec<RankI
 /// Return top `percent` frames independently for each group, rounding up.
 pub fn top_percent_per_group<T: Clone>(items: &[RankItem<T>], percent: f64) -> Vec<RankItem<T>> {
     let percent = percent.clamp(0.0, 100.0) / 100.0;
-    let mut groups: std::collections::BTreeMap<&str, Vec<&RankItem<T>>> = std::collections::BTreeMap::new();
-    for item in items { groups.entry(item.group.as_str()).or_default().push(item); }
+    let mut groups: std::collections::BTreeMap<&str, Vec<&RankItem<T>>> =
+        std::collections::BTreeMap::new();
+    for item in items {
+        groups.entry(item.group.as_str()).or_default().push(item);
+    }
     let mut result = Vec::new();
     for group in groups.values_mut() {
         let count = ((group.len() as f64 * percent).ceil() as usize).min(group.len());
@@ -66,12 +74,28 @@ pub fn top_percent_per_group<T: Clone>(items: &[RankItem<T>], percent: f64) -> V
 mod tests {
     use super::*;
     fn item(key: u8, group: &str, sharpness: f64) -> RankItem<u8> {
-        RankItem { key, group: group.into(), metrics: RankMetrics { sharpness, exposure_quality: 1.0, ..Default::default() } }
+        RankItem {
+            key,
+            group: group.into(),
+            metrics: RankMetrics {
+                sharpness,
+                exposure_quality: 1.0,
+                ..Default::default()
+            },
+        }
     }
     #[test]
     fn top_count_is_independent_per_scene() {
-        let items = vec![item(1, "a", 0.2), item(2, "a", 0.9), item(3, "b", 0.1), item(4, "b", 0.8)];
-        let got: Vec<_> = top_per_group(&items, 1).into_iter().map(|item| item.key).collect();
+        let items = vec![
+            item(1, "a", 0.2),
+            item(2, "a", 0.9),
+            item(3, "b", 0.1),
+            item(4, "b", 0.8),
+        ];
+        let got: Vec<_> = top_per_group(&items, 1)
+            .into_iter()
+            .map(|item| item.key)
+            .collect();
         assert_eq!(got, vec![2, 4]);
     }
     #[test]

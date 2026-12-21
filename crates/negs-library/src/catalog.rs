@@ -66,13 +66,18 @@ impl Catalog {
     /// The folder of an `"Album/Folder"` scope, for changes.
     pub fn folder_mut(&mut self, scope: &str) -> Option<&mut Folder> {
         let (album, folder) = scope.split_once('/')?;
-        self.album_mut(album)?.folders.iter_mut().find(|f| f.name == folder)
+        self.album_mut(album)?
+            .folders
+            .iter_mut()
+            .find(|f| f.name == folder)
     }
 
     /// Whether `scope` names an album or a folder.
     pub fn has_scope(&self, scope: &str) -> bool {
         match scope.split_once('/') {
-            Some((album, folder)) => self.album(album).is_some_and(|a| a.folders.iter().any(|f| f.name == folder)),
+            Some((album, folder)) => self
+                .album(album)
+                .is_some_and(|a| a.folders.iter().any(|f| f.name == folder)),
             None => self.album(scope).is_some(),
         }
     }
@@ -87,7 +92,10 @@ impl Catalog {
         if self.album(&name).is_some() {
             return Err(format!("“{name}” is already an album."));
         }
-        self.albums.push(Album { name: name.clone(), folders: Vec::new() });
+        self.albums.push(Album {
+            name: name.clone(),
+            folders: Vec::new(),
+        });
         Ok(name)
     }
 
@@ -104,7 +112,10 @@ impl Catalog {
             return Err(format!("“{name}” is already a folder here."));
         }
         let scope = format!("{}/{name}", album.name);
-        album.folders.push(Folder { name, photos: Vec::new() });
+        album.folders.push(Folder {
+            name,
+            photos: Vec::new(),
+        });
         Ok(scope)
     }
 
@@ -115,7 +126,9 @@ impl Catalog {
     ///
     /// Returns a message when the folder is missing.
     pub fn add_photos(&mut self, scope: &str, sources: &[PathBuf]) -> Result<Added, String> {
-        let folder = self.folder_mut(scope).ok_or("Choose a folder to import into.")?;
+        let folder = self
+            .folder_mut(scope)
+            .ok_or("Choose a folder to import into.")?;
         let mut added = Added::default();
         let mut known: HashSet<PathBuf> = folder.photos.iter().cloned().collect();
         for source in sources {
@@ -172,8 +185,12 @@ impl Catalog {
     /// How many photographs an album or a folder holds.
     pub fn count(&self, scope: &str) -> usize {
         match scope.split_once('/') {
-            Some(_) => self.folder(scope).map_or(0, |(_, folder)| folder.photos.len()),
-            None => self.album(scope).map_or(0, |album| album.folders.iter().map(|f| f.photos.len()).sum()),
+            Some(_) => self
+                .folder(scope)
+                .map_or(0, |(_, folder)| folder.photos.len()),
+            None => self.album(scope).map_or(0, |album| {
+                album.folders.iter().map(|f| f.photos.len()).sum()
+            }),
         }
     }
 
@@ -189,11 +206,23 @@ impl Catalog {
                     .map(|folder| {
                         Json::from_pairs([
                             ("name", Json::String(folder.name.clone())),
-                            ("photos", Json::Array(folder.photos.iter().map(|p| Json::String(p.display().to_string())).collect())),
+                            (
+                                "photos",
+                                Json::Array(
+                                    folder
+                                        .photos
+                                        .iter()
+                                        .map(|p| Json::String(p.display().to_string()))
+                                        .collect(),
+                                ),
+                            ),
                         ])
                     })
                     .collect();
-                Json::from_pairs([("name", Json::String(album.name.clone())), ("folders", Json::Array(folders))])
+                Json::from_pairs([
+                    ("name", Json::String(album.name.clone())),
+                    ("folders", Json::Array(folders)),
+                ])
             })
             .collect();
         Json::from_pairs([("albums", Json::Array(albums))])
@@ -203,10 +232,17 @@ impl Catalog {
     pub fn from_json(json: &Json) -> Catalog {
         let mut catalog = Catalog::default();
         for album in json.get("albums").as_array().into_iter().flatten() {
-            let Some(name) = album.get("name").as_str() else { continue };
-            let mut made = Album { name: name.to_string(), folders: Vec::new() };
+            let Some(name) = album.get("name").as_str() else {
+                continue;
+            };
+            let mut made = Album {
+                name: name.to_string(),
+                folders: Vec::new(),
+            };
             for folder in album.get("folders").as_array().into_iter().flatten() {
-                let Some(name) = folder.get("name").as_str() else { continue };
+                let Some(name) = folder.get("name").as_str() else {
+                    continue;
+                };
                 let photos = folder
                     .get("photos")
                     .as_array()
@@ -215,7 +251,10 @@ impl Catalog {
                     .filter_map(Json::as_str)
                     .map(PathBuf::from)
                     .collect();
-                made.folders.push(Folder { name: name.to_string(), photos });
+                made.folders.push(Folder {
+                    name: name.to_string(),
+                    photos,
+                });
             }
             catalog.albums.push(made);
         }
@@ -270,14 +309,31 @@ mod tests {
         let mut catalog = Catalog::default();
         catalog.add_album("Album").unwrap();
         let scope = catalog.add_folder("Album", "Folder").unwrap();
-        let added = catalog.add_photos(&scope, &[photo.clone(), dir.join("notes.txt")]).unwrap();
-        assert_eq!(added, Added { added: 1, skipped: 1 });
+        let added = catalog
+            .add_photos(&scope, &[photo.clone(), dir.join("notes.txt")])
+            .unwrap();
+        assert_eq!(
+            added,
+            Added {
+                added: 1,
+                skipped: 1
+            }
+        );
         // A second import of the same file adds nothing.
         assert_eq!(
-            catalog.add_photos(&scope, std::slice::from_ref(&photo)).unwrap(),
-            Added { added: 0, skipped: 1 }
+            catalog
+                .add_photos(&scope, std::slice::from_ref(&photo))
+                .unwrap(),
+            Added {
+                added: 0,
+                skipped: 1
+            }
         );
-        assert!(catalog.folder(&scope).is_some_and(|(_, f)| f.photos[0].is_absolute()));
+        assert!(
+            catalog
+                .folder(&scope)
+                .is_some_and(|(_, f)| f.photos[0].is_absolute())
+        );
         assert_eq!(catalog.count("Album"), 1);
         catalog.forget_missing(&[photo]);
         assert_eq!(catalog.count("Album"), 0);

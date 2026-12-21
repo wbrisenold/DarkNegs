@@ -19,12 +19,7 @@ pub fn interpolate_density(
     let x_min = log_exposure_axis[0];
     let x_max = log_exposure_axis.last().copied().unwrap_or(x_min);
     if (gamma - 1.0).abs() < 1e-6 {
-        interp::interp_uniform_3ch(
-            x_min,
-            x_max,
-            density_curves,
-            log_exp,
-        )
+        interp::interp_uniform_3ch(x_min, x_max, density_curves, log_exp)
     } else {
         // Per-channel gamma: scale x-axis by 1/gamma per channel.
         // Python: log_exposure[:,None]/gamma_factor[None,:]

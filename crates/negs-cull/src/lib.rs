@@ -1,15 +1,15 @@
-//! `OpenPhotoCull`'s culling analysis, translated 1:1 into a pure Rust crate.
+//! Negs culling analysis in pure Rust.
 //!
-//! Upstream: `zwoodard/OpenPhotoCull@8824c83`, MIT. See `UPSTREAM.md` for the
+//! Port details and attribution live in `UPSTREAM.md`. See `UPSTREAM.md` for the
 //! file map and `ATTRIBUTION.md` for the licence. No I/O and no platform
 //! frameworks: decoded buffers and Vision boxes in, verdicts out.
 
-mod num;
 pub mod blur;
 pub mod cluster;
 pub mod exposure;
 pub mod grouping;
 pub mod hash;
+mod num;
 pub mod ranking;
 pub mod subject;
 pub mod types;
@@ -56,8 +56,9 @@ mod tests {
         assert_eq!(exposure.pct_overexposed, 0.03125);
         assert_eq!(exposure.verdict, "Normal");
 
-        let focus = subject::compute_subject_focus(&gray, &[[0.375, 0.375, 0.25, 0.25]], "saliency")
-            .unwrap();
+        let focus =
+            subject::compute_subject_focus(&gray, &[[0.375, 0.375, 0.25, 0.25]], "saliency")
+                .unwrap();
         assert_eq!(focus.verdict, "SubjectSharp");
         assert_eq!(focus.subject_source, "saliency");
         assert_eq!(focus.subject_blur_variance, 83_236.821_909_722_48);

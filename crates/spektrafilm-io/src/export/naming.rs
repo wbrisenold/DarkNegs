@@ -233,7 +233,11 @@ pub fn original_name(file_name: &str) -> String {
 /// "export masks" writes. `index` is 1-based.
 pub fn mask_names(file_name: &str, index: usize) -> (String, String) {
     let (stem, extension) = split_extension(file_name);
-    let extension = if extension.is_empty() { "png" } else { extension };
+    let extension = if extension.is_empty() {
+        "png"
+    } else {
+        extension
+    };
     (
         format!("{stem}_mask_{index}_image.{extension}"),
         format!("{stem}_mask_{index}_alpha.png"),
@@ -324,10 +328,13 @@ mod tests {
     #[test]
     fn derived_names_keep_the_extension() {
         assert_eq!(original_name("photo.tiff"), "photo_original.tiff");
-        assert_eq!(mask_names("photo.jpg", 2), (
-            "photo_mask_2_image.jpg".into(),
-            "photo_mask_2_alpha.png".into()
-        ));
+        assert_eq!(
+            mask_names("photo.jpg", 2),
+            (
+                "photo_mask_2_image.jpg".into(),
+                "photo_mask_2_alpha.png".into()
+            )
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub struct BrightnessMatch {
     pub highlight_limited: bool,
     /// `ev` was solved for these very edits, so opening the photograph
     /// doesn't solve it again. The app clears it when an edit the match
-    /// depends on changes (macOS compares `matchInputs`).
+    /// depends on changes (`matchInputs` comparison).
     pub solved: bool,
 }
 
@@ -76,7 +76,7 @@ impl EditState {
         }
     }
 
-    /// No parameters at all (Swift's `EditState()`): what a new photograph
+    /// No parameters at all: what a new photograph
     /// follows when nothing came before it.
     pub fn empty() -> EditState {
         EditState {
@@ -101,8 +101,12 @@ impl EditState {
     /// As `user_edits`, consuming owned state.
     pub(crate) fn into_user_edits(mut self) -> EditState {
         if let Some(found) = &self.brightness_match {
-            let offset = self.params.at("prep.exposure_ev").as_f64().unwrap_or(0.0) - found.ev.unwrap_or(0.0);
-            self.params.set_at("prep.exposure_ev", Json::Number((offset * 1e9).round() / 1e9));
+            let offset = self.params.at("prep.exposure_ev").as_f64().unwrap_or(0.0)
+                - found.ev.unwrap_or(0.0);
+            self.params.set_at(
+                "prep.exposure_ev",
+                Json::Number((offset * 1e9).round() / 1e9),
+            );
             self.brightness_match = Some(BrightnessMatch::default());
         }
         self
@@ -119,7 +123,9 @@ pub struct SavedEdits {
     pub match_solved: bool,
 }
 
-const CROP_ASPECTS: [&str; 9] = ["original", "freeform", "square", "16:9", "3:2", "4:3", "5:4", "7:5", "custom"];
+const CROP_ASPECTS: [&str; 9] = [
+    "original", "freeform", "square", "16:9", "3:2", "4:3", "5:4", "7:5", "custom",
+];
 const BORDER_STYLES: [&str; 4] = ["white", "film", "keyline", "35mm"];
 /// `CropSettings.maxAngle`.
 pub const MAX_CROP_ANGLE: f64 = 45.0;
@@ -150,7 +156,10 @@ fn decode_crop(crop: &Json) -> Option<Json> {
     let custom = pair(crop.get("custom"))?;
     let angle = crop.get("angle").as_f64()?;
     Some(Json::from_pairs([
-        ("rect", Json::Array(vec![pair_json(origin), pair_json(size)])),
+        (
+            "rect",
+            Json::Array(vec![pair_json(origin), pair_json(size)]),
+        ),
         ("aspect", Json::string(aspect)),
         ("custom", pair_json(custom)),
         ("angle", Json::Number(angle)),
@@ -172,20 +181,32 @@ fn decode_color(value: &Json) -> Option<Json> {
 fn decode_border(border: &Json, defaults: &Json) -> Option<Json> {
     let mut out = BTreeMap::new();
     for key in ["enabled", "export", "instagram"] {
-        let value = border.as_object().and_then(|o| o.get(key)).unwrap_or(defaults.get(key));
+        let value = border
+            .as_object()
+            .and_then(|o| o.get(key))
+            .unwrap_or(defaults.get(key));
         out.insert(key.to_string(), Json::Bool(value.as_bool()?));
     }
     for key in ["width", "filmWidth", "line"] {
-        let value = border.as_object().and_then(|o| o.get(key)).unwrap_or(defaults.get(key));
+        let value = border
+            .as_object()
+            .and_then(|o| o.get(key))
+            .unwrap_or(defaults.get(key));
         out.insert(key.to_string(), Json::Number(value.as_f64()?));
     }
-    let style = border.as_object().and_then(|o| o.get("style")).unwrap_or(defaults.get("style"));
+    let style = border
+        .as_object()
+        .and_then(|o| o.get("style"))
+        .unwrap_or(defaults.get("style"));
     if !BORDER_STYLES.contains(&style.as_str()?) {
         return None;
     }
     out.insert("style".into(), style.clone());
     for key in ["color", "lineColor"] {
-        let value = border.as_object().and_then(|o| o.get(key)).unwrap_or(defaults.get(key));
+        let value = border
+            .as_object()
+            .and_then(|o| o.get(key))
+            .unwrap_or(defaults.get(key));
         out.insert(key.to_string(), decode_color(value)?);
     }
     Some(Json::Object(out))
@@ -196,9 +217,15 @@ fn decode_border(border: &Json, defaults: &Json) -> Option<Json> {
 /// (`EditState.validate`).
 pub fn validate(state: &EditState) -> bool {
     let rect = state.crop.get("rect");
-    let (Some([x, y]), Some([w, h])) = (pair(rect.at("0")), pair(rect.at("1"))) else { return false };
-    let Some([cw, ch]) = pair(state.crop.get("custom")) else { return false };
-    let Some(angle) = finite(state.crop.get("angle")) else { return false };
+    let (Some([x, y]), Some([w, h])) = (pair(rect.at("0")), pair(rect.at("1"))) else {
+        return false;
+    };
+    let Some([cw, ch]) = pair(state.crop.get("custom")) else {
+        return false;
+    };
+    let Some(angle) = finite(state.crop.get("angle")) else {
+        return false;
+    };
     let all_finite = [x, y, w, h, cw, ch].iter().all(|v| v.is_finite());
     let rotate = state.params.at("io.rotate_cw").as_f64().unwrap_or(0.0);
     let flip = state.params.at("io.flip");
@@ -220,9 +247,15 @@ pub fn validate(state: &EditState) -> bool {
 
 /// The stored form of `state`: the film and paper always, and only what
 /// differs from `table` otherwise (`PhotoSidecar.encodeEdits`).
-#[expect(clippy::fn_params_excessive_bools, reason = "single match-solved flag mirrors stored sidecar field")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "single match-solved flag mirrors stored sidecar field"
+)]
 pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable) -> Json {
-    let mut edits = BTreeMap::from([("film".to_string(), Json::string(&state.film)), ("paper".to_string(), Json::string(&state.paper))]);
+    let mut edits = BTreeMap::from([
+        ("film".to_string(), Json::string(&state.film)),
+        ("paper".to_string(), Json::string(&state.paper)),
+    ]);
     if let Some(params) = state.params.changes_from(&table.params) {
         edits.insert("params".into(), params);
     }
@@ -233,7 +266,10 @@ pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable
         edits.insert("border".into(), border);
     }
     if let Some(found) = &state.brightness_match {
-        let mut stored = BTreeMap::from([("highlightLimited".to_string(), Json::Bool(found.highlight_limited))]);
+        let mut stored = BTreeMap::from([(
+            "highlightLimited".to_string(),
+            Json::Bool(found.highlight_limited),
+        )]);
         if let Some(ev) = found.ev {
             stored.insert("ev".into(), Json::Number(ev));
             if !match_solved {
@@ -253,9 +289,6 @@ pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable
         }
         edits.insert("roll".into(), Json::Object(stored));
     }
-    if let Some(retouch) = &state.retouch {
-        edits.insert("retouch".into(), retouch.clone());
-    }
     Json::Object(edits)
 }
 
@@ -266,7 +299,9 @@ pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable
 /// Returns `Problem::Unreadable` when the edits are malformed or out of range.
 pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, Problem> {
     let unreadable = |reason: &str| Problem::Unreadable(reason.to_string());
-    let Some(fields) = edits.as_object() else { return Err(unreadable("edits that aren’t an object")) };
+    let Some(fields) = edits.as_object() else {
+        return Err(unreadable("edits that aren’t an object"));
+    };
     let name = |key: &str, fallback: &str| -> Result<String, Problem> {
         match fields.get(key) {
             None => Ok(fallback.to_string()),
@@ -277,13 +312,24 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
     let empty = Json::object();
     let film = name("film", &table.film)?;
     let paper = name("paper", &table.paper)?;
-    let params = table.params.overlaid(fields.get("params").unwrap_or(&empty));
-    let crop = decode_crop(&table.crop.overlaid(fields.get("crop").unwrap_or(&empty))).ok_or_else(|| unreadable("crop"))?;
-    let border = decode_border(&table.border.overlaid(fields.get("border").unwrap_or(&empty)), &table.border).ok_or_else(|| unreadable("border"))?;
+    let params = table
+        .params
+        .overlaid(fields.get("params").unwrap_or(&empty));
+    let crop = decode_crop(&table.crop.overlaid(fields.get("crop").unwrap_or(&empty)))
+        .ok_or_else(|| unreadable("crop"))?;
+    let border = decode_border(
+        &table
+            .border
+            .overlaid(fields.get("border").unwrap_or(&empty)),
+        &table.border,
+    )
+    .ok_or_else(|| unreadable("border"))?;
     let mut solved = false;
     let mut brightness_match = None;
     if let Some(stored) = fields.get("brightnessMatch") {
-        let Json::Object(found) = stored else { return Err(unreadable("brightness match")) };
+        let Json::Object(found) = stored else {
+            return Err(unreadable("brightness match"));
+        };
         let mut ev = None;
         if let Some(value) = found.get("ev") {
             match value {
@@ -292,16 +338,22 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
             }
         }
         solved = ev.is_some() && found.get("solved") != Some(&Json::Bool(false));
-        brightness_match = Some(BrightnessMatch { ev, highlight_limited: found.get("highlightLimited").and_then(Json::as_bool).unwrap_or(false), solved });
+        brightness_match = Some(BrightnessMatch {
+            ev,
+            highlight_limited: found
+                .get("highlightLimited")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            solved,
+        });
     }
-    let retouch = match fields.get("retouch") {
-        None => None,
-        Some(stored @ Json::Object(_)) => Some(stored.clone()),
-        Some(_) => return Err(unreadable("retouch")),
-    };
     let mut roll = None;
     if let Some(stored) = fields.get("roll") {
-        let id = stored.get("id").as_str().filter(|s| !s.is_empty()).ok_or_else(|| unreadable("roll"))?;
+        let id = stored
+            .get("id")
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| unreadable("roll"))?;
         let magenta = finite(stored.get("magenta")).ok_or_else(|| unreadable("roll"))?;
         let yellow = finite(stored.get("yellow")).ok_or_else(|| unreadable("roll"))?;
         let paper = match stored.get("paper") {
@@ -309,19 +361,39 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
             Json::String(name) if !name.is_empty() => Some(name.clone()),
             _ => return Err(unreadable("roll")),
         };
-        roll = Some(Roll { id: id.to_string(), magenta, yellow, paper });
+        roll = Some(Roll {
+            id: id.to_string(),
+            magenta,
+            yellow,
+            paper,
+        });
     }
-    let state = EditState { film, paper, params, crop, border, brightness_match, roll, retouch };
+    let state = EditState {
+        film,
+        paper,
+        params,
+        crop,
+        border,
+        brightness_match,
+        roll,
+        retouch: None,
+    };
     if !validate(&state) {
         return Err(unreadable("edits out of range"));
     }
-    Ok(SavedEdits { state, match_solved: solved })
+    Ok(SavedEdits {
+        state,
+        match_solved: solved,
+    })
 }
 
 /// The parts of a photograph's edits Copy Edits… offers, and how a
 /// parameter path falls into them (`EditGroup`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[expect(clippy::exhaustive_enums, reason = "closed edit groups matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed edit groups matched exhaustively in app"
+)]
 pub enum EditGroup {
     /// Film, paper and roll.
     FilmAndPaper,
@@ -337,19 +409,30 @@ pub enum EditGroup {
     CropAndRotation,
     /// Lens correction and input interpretation.
     File,
-    /// Retouch sliders.
-    Retouch,
 }
 
 impl EditGroup {
     /// Every group, in menu order.
-    pub const ALL: [EditGroup; 8] =
-        [EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::CropAndRotation, EditGroup::File, EditGroup::Retouch];
+    pub const ALL: [EditGroup; 7] = [
+        EditGroup::FilmAndPaper,
+        EditGroup::Prep,
+        EditGroup::Lab,
+        EditGroup::Border,
+        EditGroup::Output,
+        EditGroup::CropAndRotation,
+        EditGroup::File,
+    ];
 
     /// What a plain Copy Edits copies: crop and rotation, and how the file
     /// was read, belong to each photograph.
     pub fn standard() -> BTreeSet<EditGroup> {
-        BTreeSet::from([EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::Retouch])
+        BTreeSet::from([
+            EditGroup::FilmAndPaper,
+            EditGroup::Prep,
+            EditGroup::Lab,
+            EditGroup::Border,
+            EditGroup::Output,
+        ])
     }
 
     /// The tick box's words in Copy Edits….
@@ -362,11 +445,10 @@ impl EditGroup {
             EditGroup::Output => "Image size and output",
             EditGroup::CropAndRotation => "Crop, rotation and flip",
             EditGroup::File => "Lens correction and input interpretation",
-            EditGroup::Retouch => "Retouch",
         }
     }
 
-    /// The name macOS saves the choice under (`copyEditGroups`).
+    /// The name saved for choice (`copyEditGroups`).
     pub fn key(self) -> &'static str {
         match self {
             EditGroup::FilmAndPaper => "filmAndPaper",
@@ -376,7 +458,6 @@ impl EditGroup {
             EditGroup::Output => "output",
             EditGroup::CropAndRotation => "cropAndRotation",
             EditGroup::File => "file",
-            EditGroup::Retouch => "retouch",
         }
     }
 
@@ -394,8 +475,13 @@ impl EditGroup {
                 "scan_film" => EditGroup::FilmAndPaper,
                 "raw_white_balance" => EditGroup::Prep,
                 "output_gamut_compress" | "input_gamut_compress" => EditGroup::Lab,
-                "photo_long_side_px" | "upscale_factor" | "output_color_space" | "output_cctf_encoding" => EditGroup::Output,
-                "rotate_cw" | "flip" | "crop" | "crop_center" | "crop_size" => EditGroup::CropAndRotation,
+                "photo_long_side_px"
+                | "upscale_factor"
+                | "output_color_space"
+                | "output_cctf_encoding" => EditGroup::Output,
+                "rotate_cw" | "flip" | "crop" | "crop_center" | "crop_size" => {
+                    EditGroup::CropAndRotation
+                }
                 _ => EditGroup::File,
             },
             "prep" => EditGroup::Prep,
@@ -406,7 +492,11 @@ impl EditGroup {
 
     /// `target` with `groups` taken from `source`. Rating and flag aren't
     /// edits and stay (`EditGroup.merge`).
-    pub fn merge(groups: &BTreeSet<EditGroup>, source: &EditState, target: &EditState) -> EditState {
+    pub fn merge(
+        groups: &BTreeSet<EditGroup>,
+        source: &EditState,
+        target: &EditState,
+    ) -> EditState {
         let mut merged = target.clone();
         if groups.contains(&EditGroup::FilmAndPaper) {
             merged.film.clone_from(&source.film);
@@ -419,21 +509,25 @@ impl EditGroup {
         if groups.contains(&EditGroup::CropAndRotation) {
             merged.crop.clone_from(&source.crop);
         }
-        if groups.contains(&EditGroup::Retouch) {
-            merged.retouch.clone_from(&source.retouch);
-        }
         // Match camera brightness on or off goes with Prep; the match itself
         // is solved again for the photograph it lands on.
         if groups.contains(&EditGroup::Prep) {
-            merged.brightness_match = source.brightness_match.as_ref().map(|_| BrightnessMatch::default());
+            merged.brightness_match = source
+                .brightness_match
+                .as_ref()
+                .map(|_| BrightnessMatch::default());
         }
-        let Some(sections) = source.params.as_object() else { return merged };
+        let Some(sections) = source.params.as_object() else {
+            return merged;
+        };
         for (section, values) in sections {
             match values {
                 Json::Object(keys) if section == "io" || section == "prep" => {
                     for (key, value) in keys {
                         if groups.contains(&EditGroup::of(section, key)) {
-                            merged.params.set_at(&format!("{section}.{key}"), value.clone());
+                            merged
+                                .params
+                                .set_at(&format!("{section}.{key}"), value.clone());
                         }
                     }
                 }
@@ -512,10 +606,14 @@ impl EditDefaults {
     /// read do not (`EditorModel.newPhotoState`).
     pub fn new_photo_state(&self, previous: &EditState) -> EditState {
         let mut next = previous.clone();
-        let retained: Vec<(&str, Json)> = [IMAGE_SIZE_PATH, "io.output_color_space", "io.output_cctf_encoding"]
-            .into_iter()
-            .map(|path| (path, previous.params.at(path).clone()))
-            .collect();
+        let retained: Vec<(&str, Json)> = [
+            IMAGE_SIZE_PATH,
+            "io.output_color_space",
+            "io.output_cctf_encoding",
+        ]
+        .into_iter()
+        .map(|path| (path, previous.params.at(path).clone()))
+        .collect();
         next.film.clone_from(&self.new_photo_film);
         next.paper.clone_from(&self.new_photo_paper);
         next.params.clone_from(&self.params);
@@ -524,17 +622,28 @@ impl EditDefaults {
                 next.params.set_at(path, value);
             }
         }
-        next.params.set_at("io.scan_film", Json::Bool(self.films.get(&next.film).copied().unwrap_or(false)));
+        next.params.set_at(
+            "io.scan_film",
+            Json::Bool(self.films.get(&next.film).copied().unwrap_or(false)),
+        );
         next.border = self.border.clone();
         next.params.set_at("io.rotate_cw", Json::Number(0.0));
         next.params.set_at("io.flip", Json::Bool(false));
         let interpretation = self.params.at("io.input_interpretation").clone();
         if !interpretation.is_null() {
-            next.params.set_at("io.input_interpretation", interpretation);
+            next.params
+                .set_at("io.input_interpretation", interpretation);
         }
-        next.params.set_at(LENS_CORRECTION_PATH, self.params.at(LENS_CORRECTION_PATH).clone());
+        next.params.set_at(
+            LENS_CORRECTION_PATH,
+            self.params.at(LENS_CORRECTION_PATH).clone(),
+        );
         next.crop = self.crop.clone();
-        next.brightness_match = if self.match_new_photos { Some(BrightnessMatch::default()) } else { None };
+        next.brightness_match = if self.match_new_photos {
+            Some(BrightnessMatch::default())
+        } else {
+            None
+        };
         next.roll = None;
         next.retouch = None;
         next
@@ -553,7 +662,9 @@ impl EditDefaults {
         // Older edits may carry the old working-resolution factor.
         let factor = self.params.at(IMAGE_SIZE_FACTOR_PATH);
         if !factor.is_null() {
-            restored.params.set_at(IMAGE_SIZE_FACTOR_PATH, factor.clone());
+            restored
+                .params
+                .set_at(IMAGE_SIZE_FACTOR_PATH, factor.clone());
         }
         restored
     }
@@ -591,9 +702,15 @@ mod tests {
         let mut state = EditState::from_table(&table);
         state.film = "kodak_portra_400".into();
         state.params.set_at("prep.highlights", Json::Number(-40.0));
-        state.crop.set_at("rect", Json::parse(b"[[0.1, 0.05], [0.8, 0.9]]").unwrap());
+        state
+            .crop
+            .set_at("rect", Json::parse(b"[[0.1, 0.05], [0.8, 0.9]]").unwrap());
         state.border.set_at("enabled", Json::Bool(true));
-        state.brightness_match = Some(BrightnessMatch { ev: Some(0.45), highlight_limited: false, solved: true });
+        state.brightness_match = Some(BrightnessMatch {
+            ev: Some(0.45),
+            highlight_limited: false,
+            solved: true,
+        });
         let stored = encode_edits(&state, true, &table);
         assert_eq!(
             stored,
@@ -609,7 +726,23 @@ mod tests {
         assert!(!decode_edits(&outdated, &table).unwrap().match_solved);
         // A new photograph's edits store only the film and paper.
         let plain = EditState::from_table(&table);
-        assert_eq!(encode_edits(&plain, false, &table), Json::parse(br#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#).unwrap());
+        assert_eq!(
+            encode_edits(&plain, false, &table),
+            Json::parse(br#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#).unwrap()
+        );
+    }
+
+    #[test]
+    fn retouch_is_dropped_from_legacy_sidecars_and_new_writes() {
+        let table = table();
+        let legacy = Json::parse(br#"{"film":"kodak_gold_200","paper":"kodak_portra_endura","retouch":{"engine":{"skin":{"smooth":0.5}}}}"#).unwrap();
+        let decoded = decode_edits(&legacy, &table).unwrap();
+        assert!(decoded.state.retouch.is_none());
+
+        let mut state = EditState::from_table(&table);
+        state.retouch = Some(Json::parse(br#"{"engine":{"skin":{"smooth":0.5}}}"#).unwrap());
+        let stored = encode_edits(&state, false, &table);
+        assert!(!stored.as_object().unwrap().contains_key("retouch"));
     }
 
     #[test]
@@ -631,11 +764,34 @@ mod tests {
             br#"{"roll": {"id": "", "magenta": 1, "yellow": 1}}"#,
             br#"{"roll": {"id": "r", "magenta": 1, "yellow": 1, "paper": 3}}"#,
         ] {
-            assert!(decode_edits(&Json::parse(bad).unwrap(), &table).is_err(), "{}", String::from_utf8_lossy(bad));
+            assert!(
+                decode_edits(&Json::parse(bad).unwrap(), &table).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
         }
-        assert!(decode_edits(&Json::parse(br##"{"border": {"color": "#F4EFE6"}}"##).unwrap(), &table).is_ok());
-        let roll = decode_edits(&Json::parse(br#"{"roll": {"id": "r", "magenta": 10, "yellow": 20, "paper": null}}"#).unwrap(), &table).unwrap();
-        assert_eq!(roll.state.roll, Some(Roll { id: "r".into(), magenta: 10.0, yellow: 20.0, paper: None }));
+        assert!(
+            decode_edits(
+                &Json::parse(br##"{"border": {"color": "#F4EFE6"}}"##).unwrap(),
+                &table
+            )
+            .is_ok()
+        );
+        let roll = decode_edits(
+            &Json::parse(br#"{"roll": {"id": "r", "magenta": 10, "yellow": 20, "paper": null}}"#)
+                .unwrap(),
+            &table,
+        )
+        .unwrap();
+        assert_eq!(
+            roll.state.roll,
+            Some(Roll {
+                id: "r".into(),
+                magenta: 10.0,
+                yellow: 20.0,
+                paper: None
+            })
+        );
     }
 
     #[test]
@@ -645,16 +801,30 @@ mod tests {
         source.film = "kodak_portra_400".into();
         source.params.set_at("prep.highlights", Json::Number(-40.0));
         source.params.set_at("io.rotate_cw", Json::Number(1.0));
-        source.params.set_at("io.photo_long_side_px", Json::Number(4000.0));
-        source.params.set_at("enlarger.print_exposure", Json::Number(1.5));
+        source
+            .params
+            .set_at("io.photo_long_side_px", Json::Number(4000.0));
+        source
+            .params
+            .set_at("enlarger.print_exposure", Json::Number(1.5));
         source.crop.set_at("angle", Json::Number(3.0));
         let target = EditState::from_table(&table);
         let merged = EditGroup::merge(&EditGroup::standard(), &source, &target);
         assert_eq!(merged.film, "kodak_portra_400");
         assert_eq!(merged.params.at("prep.highlights"), &Json::Number(-40.0));
-        assert_eq!(merged.params.at("io.photo_long_side_px"), &Json::Number(4000.0));
-        assert_eq!(merged.params.at("enlarger.print_exposure"), &Json::Number(1.5));
-        assert_eq!(merged.params.at("io.rotate_cw"), &Json::Number(0.0), "rotation belongs to each photograph");
+        assert_eq!(
+            merged.params.at("io.photo_long_side_px"),
+            &Json::Number(4000.0)
+        );
+        assert_eq!(
+            merged.params.at("enlarger.print_exposure"),
+            &Json::Number(1.5)
+        );
+        assert_eq!(
+            merged.params.at("io.rotate_cw"),
+            &Json::Number(0.0),
+            "rotation belongs to each photograph"
+        );
         assert_eq!(merged.crop, target.crop);
         let all: BTreeSet<EditGroup> = EditGroup::ALL.into_iter().collect();
         let merged = EditGroup::merge(&all, &source, &target);
@@ -670,7 +840,11 @@ mod tests {
         let table = table();
         let mut state = EditState::from_table(&table);
         state.params.set_at("prep.exposure_ev", Json::Number(0.65));
-        state.brightness_match = Some(BrightnessMatch { ev: Some(0.45), highlight_limited: true, solved: true });
+        state.brightness_match = Some(BrightnessMatch {
+            ev: Some(0.45),
+            highlight_limited: true,
+            solved: true,
+        });
         let user = state.user_edits();
         assert_eq!(user.params.at("prep.exposure_ev"), &Json::Number(0.2));
         assert_eq!(user.brightness_match, Some(BrightnessMatch::default()));
@@ -683,13 +857,20 @@ mod tests {
         defaults.new_photo_film = "fujifilm_provia_100f".into();
         defaults.films.insert("fujifilm_provia_100f".into(), true);
         let mut previous = EditState::from_table(&table);
-        previous.params.set_at("io.photo_long_side_px", Json::Number(2000.0));
-        previous.params.set_at("prep.highlights", Json::Number(-40.0));
+        previous
+            .params
+            .set_at("io.photo_long_side_px", Json::Number(2000.0));
+        previous
+            .params
+            .set_at("prep.highlights", Json::Number(-40.0));
         previous.params.set_at("io.rotate_cw", Json::Number(2.0));
         let next = defaults.new_photo_state(&previous);
         assert_eq!(next.film, "fujifilm_provia_100f");
         assert_eq!(next.params.at("io.scan_film"), &Json::Bool(true));
-        assert_eq!(next.params.at("io.photo_long_side_px"), &Json::Number(2000.0));
+        assert_eq!(
+            next.params.at("io.photo_long_side_px"),
+            &Json::Number(2000.0)
+        );
         assert_eq!(next.params.at("prep.highlights"), &Json::Number(0.0));
         assert_eq!(next.params.at("io.rotate_cw"), &Json::Number(0.0));
         assert_eq!(next.params.at("io.flip"), &Json::Bool(false));
@@ -712,10 +893,10 @@ mod tests {
     #[test]
     fn all_groups_carry_every_parameter() {
         let source = rich(
-            r#"{"prep":{"exposure_ev":0.7,"balance":{"temperature":12.5,"tint":-4}},"io":{"scan_film":true,"lens_correction":{"enabled":false},"rotate_cw":1},"film_render":{"tone":{"contrast":0.4}},"print_render":{"texture":0.2},"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"}},"enlarger":{"print_exposure":1.4},"workflow":{"stage":"print"}}"#,
+            r#"{"prep":{"exposure_ev":0.7,"balance":{"temperature":12.5,"tint":-4}},"io":{"scan_film":true,"lens_correction":{"enabled":false},"rotate_cw":1},"film_render":{"tone":{"contrast":0.4}},"print_render":{"texture":0.2},"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"},"bhs_d6":{"working_space":"acescct","exposure":1.25,"keep_brightness":false}},"enlarger":{"print_exposure":1.4},"workflow":{"stage":"print"}}"#,
         );
         let target = rich(
-            r#"{"prep":{"exposure_ev":0,"balance":{"temperature":0,"tint":0}},"io":{"scan_film":false,"lens_correction":{"enabled":true},"rotate_cw":0},"film_render":{"tone":{"contrast":0}},"print_render":{"texture":0},"post":{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"}},"enlarger":{"print_exposure":1},"workflow":{"stage":"print"}}"#,
+            r#"{"prep":{"exposure_ev":0,"balance":{"temperature":0,"tint":0}},"io":{"scan_film":false,"lens_correction":{"enabled":true},"rotate_cw":0},"film_render":{"tone":{"contrast":0}},"print_render":{"texture":0},"post":{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"},"bhs_d6":{"working_space":"rec709","exposure":0,"keep_brightness":true}},"enlarger":{"print_exposure":1},"workflow":{"stage":"print"}}"#,
         );
         let groups: BTreeSet<EditGroup> = EditGroup::ALL.into_iter().collect();
         let merged = EditGroup::merge(&groups, &source, &target);
@@ -723,26 +904,101 @@ mod tests {
     }
 
     #[test]
+    fn bhs_d6_parameters_copy_with_the_lab_group() {
+        let source = rich(
+            r#"{"prep":{"shadows":20},"post":{"bhs_d6":{"working_space":"acescct","exposure":1.25}}}"#,
+        );
+        let target = rich(
+            r#"{"prep":{"shadows":5},"post":{"bhs_d6":{"working_space":"rec709","exposure":0}}}"#,
+        );
+        let merged = EditGroup::merge(&BTreeSet::from([EditGroup::Lab]), &source, &target);
+        assert_eq!(
+            merged.params.at("post.bhs_d6.working_space"),
+            &Json::String("acescct".into())
+        );
+        assert_eq!(
+            merged.params.at("post.bhs_d6.exposure"),
+            &Json::Number(1.25)
+        );
+        assert_eq!(merged.params.at("prep.shadows"), &Json::Number(5.0));
+    }
+
+    #[test]
     fn a_copied_expand_parameter_survives_its_sidecar() {
-        let source = rich(r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"}}}"#);
+        let source = rich(
+            r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"},"bhs_d6":{"working_space":"davinci_wide_gamut","exposure":2.0,"keep_brightness":false}}}"#,
+        );
         let stored = encode_edits(&source, false, &table());
         let saved = decode_edits(&stored, &table()).unwrap();
-        assert_eq!(saved.state.params.at("post.film_expand.blacks"), &Json::Number(-6.5));
-        assert_eq!(saved.state.params.at("post.film_expand.whites"), &Json::Number(64.0));
-        assert_eq!(saved.state.params.at("post.film_expand.enabled"), &Json::Bool(true));
+        assert_eq!(
+            saved.state.params.at("post.film_expand.blacks"),
+            &Json::Number(-6.5)
+        );
+        assert_eq!(
+            saved.state.params.at("post.film_expand.whites"),
+            &Json::Number(64.0)
+        );
+        assert_eq!(
+            saved.state.params.at("post.film_expand.enabled"),
+            &Json::Bool(true)
+        );
+        assert_eq!(
+            saved.state.params.at("post.bhs_d6.working_space"),
+            &Json::String("davinci_wide_gamut".into())
+        );
+        assert_eq!(
+            saved.state.params.at("post.bhs_d6.exposure"),
+            &Json::Number(2.0)
+        );
+        assert_eq!(
+            saved.state.params.at("post.bhs_d6.keep_brightness"),
+            &Json::Bool(false)
+        );
     }
 
     #[test]
     fn restored_expand_settings_survive_library_defaults() {
         let mut defaults = EditDefaults::for_table(&table());
-        defaults.params.set_at("post", Json::parse(br#"{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"},"skin_shaper":{"global_sat":0,"global_dens":0}}"#).unwrap());
-        let saved = rich(r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"},"skin_shaper":{"global_sat":0.4,"global_dens":-0.2}}}"#);
+        defaults.params.set_at("post", Json::parse(br#"{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"},"skin_shaper":{"global_sat":0,"global_dens":0},"bhs_d6":{"working_space":"rec709","exposure":0,"keep_brightness":true}}"#).unwrap());
+        let saved = rich(
+            r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"},"skin_shaper":{"global_sat":0.4,"global_dens":-0.2},"bhs_d6":{"working_space":"acescct","exposure":-1.5,"keep_brightness":false}}}"#,
+        );
         let restored = defaults.restored(&saved);
-        assert_eq!(restored.params.at("post.film_expand.enabled"), &Json::Bool(true));
-        assert_eq!(restored.params.at("post.film_expand.blacks"), &Json::Number(-6.5));
-        assert_eq!(restored.params.at("post.film_expand.whites"), &Json::Number(64.0));
-        assert_eq!(restored.params.at("post.film_expand.mode"), &Json::String("color".into()));
-        assert_eq!(restored.params.at("post.skin_shaper.global_sat"), &Json::Number(0.4));
-        assert_eq!(restored.params.at("post.skin_shaper.global_dens"), &Json::Number(-0.2));
+        assert_eq!(
+            restored.params.at("post.film_expand.enabled"),
+            &Json::Bool(true)
+        );
+        assert_eq!(
+            restored.params.at("post.film_expand.blacks"),
+            &Json::Number(-6.5)
+        );
+        assert_eq!(
+            restored.params.at("post.film_expand.whites"),
+            &Json::Number(64.0)
+        );
+        assert_eq!(
+            restored.params.at("post.film_expand.mode"),
+            &Json::String("color".into())
+        );
+        assert_eq!(
+            restored.params.at("post.skin_shaper.global_sat"),
+            &Json::Number(0.4)
+        );
+        assert_eq!(
+            restored.params.at("post.skin_shaper.global_dens"),
+            &Json::Number(-0.2)
+        );
+        assert_eq!(
+            restored.params.at("post.bhs_d6.working_space"),
+            &Json::String("acescct".into())
+        );
+        assert_eq!(
+            restored.params.at("post.bhs_d6.exposure"),
+            &Json::Number(-1.5)
+        );
+        assert_eq!(
+            restored.params.at("post.bhs_d6.keep_brightness"),
+            &Json::Bool(false)
+        );
     }
 }

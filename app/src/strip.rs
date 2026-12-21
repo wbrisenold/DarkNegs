@@ -1,5 +1,5 @@
 //! The film strip under the canvas (`windows/src/ui/strip.rs`,
-//! `PhotoBrowser.swift`): the folder's photographs as the library shows them
+//! the folder's photographs as library shows them
 //! (the filter's, a RAW+JPEG pair as one, duplicates), each frame at its
 //! photograph's own proportions on black film, the open one whole with the
 //! pencil under it, the rest dimmed; the hand-drawn stars, the pick's box
@@ -38,8 +38,8 @@ use crate::theme_gpui::{GpuiTheme, hex};
 use crate::thumbs::{self, Thumb, Thumbs, Want};
 use crate::tile_cache::cover_bounds;
 
-/// Dimensions of the slanted film-leader fold tab (`PhotoBrowser.swift:688-692`, `L25`).
-// Mac parity: the leader tab's shape, drawn by `render_strip_leader`.
+/// Dimensions of slanted film-leader fold tab (`L25`).
+// Leader tab shape, drawn by `render_strip_leader`.
 #[allow(dead_code)]
 pub const LEADER_WIDTH: f32 = 92.0;
 #[allow(dead_code)]
@@ -645,6 +645,7 @@ impl FramePaint {
                 let kind = if grid { BoxInk::Grid } else { BoxInk::Strip };
                 self.sprites.pick = sprites.pick_box(kind, &self.name, w, h, scale, inks.paper);
             }
+            Some(Flag::Maybe) => {}
             None => {}
         }
         if grid && self.selected {
@@ -691,6 +692,7 @@ pub fn cell_marks<'a>(
             scale,
             color: inks.paper,
         }),
+        Some(Flag::Maybe) => {}
         None => {}
     }
     if grid && cell.selected {
@@ -850,7 +852,7 @@ pub fn paint_frame_box(
 /// One strip frame: picture, dimming, marks, and the open frame's pencil
 /// or the selection's plain rule under it. Pick boxes are drawn after all
 /// frames (they reach over the neighbours).
-// Mac parity: the strip's frame painting, wired when the page shows one.
+// Strip frame painting, wired when page shows one.
 #[allow(dead_code)]
 pub fn paint_strip_frame(
     window: &mut Window,
@@ -865,7 +867,7 @@ pub fn paint_strip_frame(
     paint_marks(window, cx, f, r, inks, ui, true);
     let under_y = r.origin.y + r.size.height + px(rules::PENCIL_DROP as f32);
     if f.open {
-        // 4.0 pt pencil under the open frame (`PhotoBrowser.swift:238`, `L25`),
+        // 4.0 pt pencil under open frame (`L25`),
         // or Light Table yellow highlighter (`lift: 0`).
         let pencil = Bounds {
             origin: point(r.origin.x, under_y),

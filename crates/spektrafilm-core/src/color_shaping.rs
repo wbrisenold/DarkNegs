@@ -1,4 +1,4 @@
-//! Display-referred colour shaping, ported from three open-source DCTLs.
+//! Display-referred colour shaping for Negs output.
 //!
 //! These run on the encoded display values the post stage already uses, so
 //! their hue angles match the picture and the colour picker:
@@ -8,7 +8,7 @@
 //!   target colour toward it with smooth, strictly monotonic curves. Only the
 //!   "None — node code values" pipeline is ported: in Negs the target is the
 //!   colour as the chosen output space delivers it, and the ACES 2.0 inverse
-//!   output transform the DCTL also offers has no counterpart here.
+//!   output transform has no counterpart here.
 //! * **Hue Shaper** — `hayaksirehberi/Derin` (MIT, Mustafa Ekinci). Six hue
 //!   anchors with per-anchor shift, saturation and dye-style density, on
 //!   C2-continuous windows that tile the hue circle.
@@ -16,7 +16,7 @@
 //!   shadow/midtone/highlight offsets whose zone weights sum to one and whose
 //!   curves cross at middle grey under Pivot Lock. The camera-space switching
 //!   and response-curve overlay are not ported: Negs knows its output space, and
-//!   the inspector is not a DCTL host.
+//!   inspector is not an external transform host.
 //!
 //! All three are per-pixel closed-form math with no state, so the CPU and the
 //! wgpu display pass evaluate the same expressions.
@@ -103,33 +103,49 @@ impl Default for ElasticColorParams {
 impl ElasticColorParams {
     pub fn is_identity(&self) -> bool {
         self.mix <= 0.0
-            || (self.hue_compress <= 0.0
-                && self.sat_compress <= 0.0
-                && self.luma_compress <= 0.0)
+            || (self.hue_compress <= 0.0 && self.sat_compress <= 0.0 && self.luma_compress <= 0.0)
     }
 }
 
 /// Derin: six hue anchors, each with its own window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HueShaperParams {
-    #[serde(default)] pub shift_red: f32,
-    #[serde(default)] pub shift_yellow: f32,
-    #[serde(default)] pub shift_green: f32,
-    #[serde(default)] pub shift_cyan: f32,
-    #[serde(default)] pub shift_blue: f32,
-    #[serde(default)] pub shift_magenta: f32,
-    #[serde(default)] pub sat_red: f32,
-    #[serde(default)] pub sat_yellow: f32,
-    #[serde(default)] pub sat_green: f32,
-    #[serde(default)] pub sat_cyan: f32,
-    #[serde(default)] pub sat_blue: f32,
-    #[serde(default)] pub sat_magenta: f32,
-    #[serde(default)] pub density_red: f32,
-    #[serde(default)] pub density_yellow: f32,
-    #[serde(default)] pub density_green: f32,
-    #[serde(default)] pub density_cyan: f32,
-    #[serde(default)] pub density_blue: f32,
-    #[serde(default)] pub density_magenta: f32,
+    #[serde(default)]
+    pub shift_red: f32,
+    #[serde(default)]
+    pub shift_yellow: f32,
+    #[serde(default)]
+    pub shift_green: f32,
+    #[serde(default)]
+    pub shift_cyan: f32,
+    #[serde(default)]
+    pub shift_blue: f32,
+    #[serde(default)]
+    pub shift_magenta: f32,
+    #[serde(default)]
+    pub sat_red: f32,
+    #[serde(default)]
+    pub sat_yellow: f32,
+    #[serde(default)]
+    pub sat_green: f32,
+    #[serde(default)]
+    pub sat_cyan: f32,
+    #[serde(default)]
+    pub sat_blue: f32,
+    #[serde(default)]
+    pub sat_magenta: f32,
+    #[serde(default)]
+    pub density_red: f32,
+    #[serde(default)]
+    pub density_yellow: f32,
+    #[serde(default)]
+    pub density_green: f32,
+    #[serde(default)]
+    pub density_cyan: f32,
+    #[serde(default)]
+    pub density_blue: f32,
+    #[serde(default)]
+    pub density_magenta: f32,
     #[serde(default = "derin_range")]
     pub range_red: f32,
     #[serde(default = "derin_range")]
@@ -271,15 +287,24 @@ impl HueShaperParams {
 /// Viraj: nine per-channel offsets across three tone zones.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SplitToneParams {
-    #[serde(default)] pub shadow_r: f32,
-    #[serde(default)] pub shadow_g: f32,
-    #[serde(default)] pub shadow_b: f32,
-    #[serde(default)] pub mid_r: f32,
-    #[serde(default)] pub mid_g: f32,
-    #[serde(default)] pub mid_b: f32,
-    #[serde(default)] pub highlight_r: f32,
-    #[serde(default)] pub highlight_g: f32,
-    #[serde(default)] pub highlight_b: f32,
+    #[serde(default)]
+    pub shadow_r: f32,
+    #[serde(default)]
+    pub shadow_g: f32,
+    #[serde(default)]
+    pub shadow_b: f32,
+    #[serde(default)]
+    pub mid_r: f32,
+    #[serde(default)]
+    pub mid_g: f32,
+    #[serde(default)]
+    pub mid_b: f32,
+    #[serde(default)]
+    pub highlight_r: f32,
+    #[serde(default)]
+    pub highlight_g: f32,
+    #[serde(default)]
+    pub highlight_b: f32,
     #[serde(default = "split_reach")]
     pub shadow_reach: f32,
     #[serde(default = "split_reach")]
@@ -463,9 +488,7 @@ const M2_LAB_TO_LMS: [[f32; 3]; 3] = [
 ];
 
 fn mat3(matrix: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| {
-        matrix[i][0] * v[0] + matrix[i][1] * v[1] + matrix[i][2] * v[2]
-    })
+    std::array::from_fn(|i| matrix[i][0] * v[0] + matrix[i][1] * v[1] + matrix[i][2] * v[2])
 }
 
 fn cbrt(x: f32) -> f32 {
@@ -475,17 +498,18 @@ fn cbrt(x: f32) -> f32 {
 fn oklab_from_linear(rgb: [f32; 3], to_xyz: &[[f32; 3]; 3]) -> [f32; 3] {
     let xyz = mat3(to_xyz, rgb);
     let lms = mat3(&M1_XYZ_TO_LMS, xyz);
-    mat3(
-        &M2_LMS_TO_LAB,
-        [cbrt(lms[0]), cbrt(lms[1]), cbrt(lms[2])],
-    )
+    mat3(&M2_LMS_TO_LAB, [cbrt(lms[0]), cbrt(lms[1]), cbrt(lms[2])])
 }
 
 fn linear_from_oklab(lab: [f32; 3], from_xyz: &[[f32; 3]; 3]) -> [f32; 3] {
     let lms = mat3(&M2_LAB_TO_LMS, lab);
     let xyz = mat3(
         &M1_LMS_TO_XYZ,
-        [lms[0] * lms[0] * lms[0], lms[1] * lms[1] * lms[1], lms[2] * lms[2] * lms[2]],
+        [
+            lms[0] * lms[0] * lms[0],
+            lms[1] * lms[1] * lms[1],
+            lms[2] * lms[2] * lms[2],
+        ],
     );
     mat3(from_xyz, xyz)
 }
@@ -548,11 +572,7 @@ pub fn elastic(
     let t_a = target_lab[1] - t_l * ctx.neutral_a;
     let t_b = target_lab[2] - t_l * ctx.neutral_b;
     let t_chroma = (t_a * t_a + t_b * t_b).sqrt();
-    let t_hue = if t_chroma > 0.0 {
-        t_b.atan2(t_a)
-    } else {
-        0.0
-    };
+    let t_hue = if t_chroma > 0.0 { t_b.atan2(t_a) } else { 0.0 };
     // A grey target has no hue; fade hue selectivity out smoothly.
     let t_c = t_chroma.max(0.005);
     let f_hue = t_chroma * t_chroma / (t_chroma * t_chroma + 0.000_004);
@@ -582,7 +602,8 @@ pub fn elastic(
     let hue_kernel = 1.0 - f_hue * (1.0 - k_hue(d0, w_hue));
 
     let x_luma = (l - t_l) / w_luma;
-    let d_luma = -s_luma * grey_guard * hue_kernel * k_gauss(u) * (x_luma * k_gauss(x_luma)) * w_luma;
+    let d_luma =
+        -s_luma * grey_guard * hue_kernel * k_gauss(u) * (x_luma * k_gauss(x_luma)) * w_luma;
     let d_hue = -s_hue * grey_guard * k_gauss(u) * d0.sin() * k_hue(d0, w_hue);
     let hue_kernel_after = 1.0 - f_hue * (1.0 - k_hue(d0 + d_hue, w_hue));
     let d_u = -s_sat * hue_kernel_after * u * k_gauss(u);
@@ -819,7 +840,13 @@ fn zone_weights(pos: f32, lo_a: f32, lo_b: f32, hi_a: f32, hi_b: f32) -> [f32; 3
     [w_lo, (1.0 - w_lo - w_hi).max(0.0), w_hi]
 }
 
-fn tone_guard(pos: f32, black_guard: f32, black_pivot: f32, spec_guard: f32, spec_pivot: f32) -> f32 {
+fn tone_guard(
+    pos: f32,
+    black_guard: f32,
+    black_pivot: f32,
+    spec_guard: f32,
+    spec_pivot: f32,
+) -> f32 {
     let black = 1.0 - black_guard * (1.0 - smoothstep(0.0, black_pivot.max(1e-4), pos));
     black * (1.0 - spec_guard * smoothstep(spec_pivot, 1.0, pos))
 }
@@ -1008,7 +1035,10 @@ mod tests {
     fn elastic_leaves_greys_alone() {
         let (decode, encode) = tables();
         let ctx = context();
-        let params = ElasticColorParams { mix: 1.0, ..Default::default() };
+        let params = ElasticColorParams {
+            mix: 1.0,
+            ..Default::default()
+        };
         for grey in [0.1, 0.35, 0.6, 0.85] {
             let out = elastic([grey; 3], &params, &ctx, &decode, &encode);
             for c in out {

@@ -2,7 +2,9 @@
 
 ## Status
 
-Design spec. No implementation approved yet.
+Implemented. Release build, `./bin/tpl check`, HGUI screen gate, and manual
+CR3 interaction checks passed on 2026-12-18. Host CUA verification and
+multi-photo selection interaction remain unverified.
 
 ## Goal
 
@@ -17,7 +19,8 @@ Keep existing RAW white-balance maths and per-photo persistence. Change panel hi
 ## Panel
 
 ```text
-RAW White Balance                         [As Shot ▾] [Reset to As Shot]
+RAW White Balance                              [Reset to As Shot]
+[As Shot] [Daylight] [Tungsten] [Flash] [Custom]
 
 [ eyedropper ] Pick neutral
 
@@ -98,3 +101,21 @@ Use conventional mode/value structure as foundation, retain DarkNegs pad as sign
 - New colour-management model.
 - Automatic AI white balance.
 - Replacing existing sidecar shape.
+
+## Implementation and verification
+
+- Added CAT16 for manual values, presets, neutral picking, paste and selected-photo apply.
+- Replaced duplicate schema WB controls with compact RAW panel: presets, neutral picker,
+  Kelvin/tint entry and increments, two-axis pad, reset, copy/paste and selected apply.
+- RGB inputs show why WB controls are unavailable.
+- Real CR3: `~/Pictures/PIC Imports/0K8A8982.CR3`, opened through isolated HGUI with
+  fresh profile. As Shot, Daylight, Tungsten, Flash, exact Kelvin/tint entry, keyboard
+  increment, pad drag, CAT16 sidecar value, picker sample, copy/paste, reset and sidecar
+  restoration after relaunch passed.
+- `./bin/tpl build`: passed; runtime freshness, launcher contract and stale-process gates passed.
+- `./bin/tpl check`: 30/30 passed, including preview, export and edit-persistence contracts.
+- `./bin/tpl ui-check`: isolated Sway startup screenshot passed.
+- Manual host UI test skipped to preserve existing user-owned Negs window. Multi-photo
+  apply button stayed disabled because isolated test catalog had one photograph.
+- README screenshot uses repository fixture `docs/card.jpg`, not user RAW. Full RAW panel
+  screenshot remains in `/var/tmp/negs-wb-ui-final/out/reopened-settled.png`.

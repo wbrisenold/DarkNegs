@@ -8,8 +8,7 @@ use spektrafilm_core::{
     params::RuntimeParams,
     pipeline::Pipeline,
     post::PostParams,
-    profile,
-    stages,
+    profile, stages,
     tiled_export::{
         COMPACT_RAW_MIN_PIXELS, DEFAULT_GPU_TILE_PIXELS, DEFAULT_MAX_TILE_HALO, ExportSource,
         export_tiled_rgb8,
@@ -23,7 +22,9 @@ use spektrafilm_io::{
 
 fn build_params(args: &[String]) -> RuntimeParams {
     let mut params = RuntimeParams::default();
-    params.io.apply_input_colour(&spektrafilm_io::InputColour::raw("rawler"));
+    params
+        .io
+        .apply_input_colour(&spektrafilm_io::InputColour::raw("rawler"));
     params.settings.serial_grain = false;
     if args.iter().any(|a| a == "--prep") {
         params.prep.highlights = -45.0;
@@ -92,7 +93,11 @@ fn run_whole(
     let t_pipe = Instant::now();
     let output = pipeline
         .process_resident_borrowed(&decoded.image, backend)
-        .unwrap_or_else(|| pipeline.process_with_backend(decoded.image.clone(), backend).0);
+        .unwrap_or_else(|| {
+            pipeline
+                .process_with_backend(decoded.image.clone(), backend)
+                .0
+        });
     let t_ren = t_pipe.elapsed();
     let rgb: Vec<u8> = output
         .data
@@ -238,6 +243,9 @@ fn main() {
         &hist[1..],
     );
     if assert_exact {
-        assert_eq!(max_diff, 0, "Expected byte-identical tiled export (max_u8_diff == 0)");
+        assert_eq!(
+            max_diff, 0,
+            "Expected byte-identical tiled export (max_u8_diff == 0)"
+        );
     }
 }

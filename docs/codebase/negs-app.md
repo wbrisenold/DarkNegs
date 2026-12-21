@@ -164,12 +164,10 @@ and back. The Develop pad reads and writes those positions.
 
 ## Retouch tab
 
-`edits::Tab::Retouch` is the sixth tab. The look belongs to the GPUI app
-(`app/src/retouch.rs`), which draws the panel's sliders; the shared core owns
-the optional RapidRetouch sidecar (`retouch_engine.rs`) and the grouped look
-read that Quick Export reruns (`state::EditState::retouch_look`).
-`edits::count` reports zero and `app/src/inspector.rs` draws the rows itself,
-like Masks. See `docs/retouch.md` for setup, the four models and the licence.
+`edits::Tab::Retouch` stays visible as a paused panel. Negs ignores legacy
+Retouch values when reading or writing photo sidecars and omits them from
+exports. The optional RapidRetouch engine remains for Masks › Erase only.
+See `docs/retouch.md` for status and licence.
 
 ## Masks and the white-balance picker
 

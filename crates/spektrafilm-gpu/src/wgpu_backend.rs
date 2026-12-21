@@ -345,7 +345,12 @@ pub struct WgpuBackend {
     pipeline_cache: std::sync::Mutex<std::collections::HashMap<usize, CachedPipeline>>,
     /// Vulkan driver binaries reused between processes (Metal has its own cache).
     disk_pipeline_cache: Option<crate::pipeline_cache::DiskPipelineCache>,
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_arch = "wasm32"
+    ))]
     capacity: crate::capacity::CapacityLimits,
     /// Upper bound for `WORKGROUP_SIZE` overrides: the adapter's limit, or
     /// lower with `SPEKTRAFILM_WGPU_WORKGROUP_SIZE` (a diagnostic to exercise
@@ -876,7 +881,10 @@ impl WgpuBackend {
         // On Android mobile GPUs (Adreno/Mali), pure DEVICE_LOCAL storage
         // buffers keep full L2/UBWC caching and avoid KGSL host-mapped primary
         // storage bugs; preview readback uses compact RGBA8 staging anyway.
-        let force_staging = match std::env::var("SPEKTRAFILM_WGPU_FORCE_STAGING").ok().as_deref() {
+        let force_staging = match std::env::var("SPEKTRAFILM_WGPU_FORCE_STAGING")
+            .ok()
+            .as_deref()
+        {
             Some("0") => false,
             Some(_) => true,
             None => cfg!(target_os = "android"),
@@ -917,7 +925,10 @@ impl WgpuBackend {
             let lost = std::sync::Arc::clone(&device_lost);
             device.on_uncaptured_error(Box::new(move |error| {
                 tracing::error!(?error, "wgpu uncaptured error");
-                if matches!(error, wgpu::Error::OutOfMemory { .. } | wgpu::Error::Internal { .. }) {
+                if matches!(
+                    error,
+                    wgpu::Error::OutOfMemory { .. } | wgpu::Error::Internal { .. }
+                ) {
                     lost.store(true, std::sync::atomic::Ordering::Release);
                 }
             }));
@@ -949,12 +960,29 @@ impl WgpuBackend {
                 || std::env::var_os("SPEKTRAFILM_WGPU_PROBE_WORKGROUPS").is_some()
         });
 
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        ))]
         let film_cache_budget = film_cache_budget(&device, capacity.memory_budget);
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        )))]
         let film_cache_budget = film_cache_budget(&device, None);
-        let mappable_primary = device.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        let mappable_primary = device
+            .features()
+            .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        ))]
         tracing::info!(
             adapter = adapter_info.name,
             backend = ?adapter_info.backend,
@@ -968,7 +996,12 @@ impl WgpuBackend {
             film_cache_budget,
             "wgpu backend initialized"
         );
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        )))]
         tracing::info!(
             adapter = adapter_info.name,
             backend = ?adapter_info.backend,
@@ -985,7 +1018,12 @@ impl WgpuBackend {
             queue,
             pipeline_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             disk_pipeline_cache,
-            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                target_os = "android",
+                target_arch = "wasm32"
+            ))]
             capacity,
             max_workgroup_size,
             #[cfg(target_os = "macos")]
@@ -1454,8 +1492,13 @@ impl WgpuBackend {
             || p.unsharp.is_some()
         {
             2
-        } else { i32::from(p.glare.is_some()
-            || (film_side && p.diffusion.is_some()) || (!p.scan_film && p.enlarger_diffusion.is_some())) };
+        } else {
+            i32::from(
+                p.glare.is_some()
+                    || (film_side && p.diffusion.is_some())
+                    || (!p.scan_film && p.enlarger_diffusion.is_some()),
+            )
+        };
         // Ping-pong image buffers (each holds H*W*3 f32 values), the last
         // render's in browsers (see `ImagePool`).
         let custom_scan = matches!(&output, crate::ChainOutput::ScanLut(_));
@@ -1861,9 +1904,18 @@ impl WgpuBackend {
                     label: Some("bg_convert_film"),
                     layout: &pipe.layout,
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: spectra_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: buf_a.as_entire_binding() },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: params_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: spectra_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: buf_a.as_entire_binding(),
+                        },
                     ],
                 });
                 (pipe, bg, spectra_buf)
@@ -2082,14 +2134,15 @@ impl WgpuBackend {
         // Readback buffer (for the final image only) — only needed when we
         // can't map buf_b directly. Skipping it on the mappable path also
         // avoids allocating a second full-image buffer per frame.
-        let readback = ((!mappable && output == crate::ChainOutput::Scan) || custom_scan).then(|| {
-            images.buffer(
-                &self.device,
-                "readback",
-                img_bytes as u64,
-                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            )
-        });
+        let readback =
+            ((!mappable && output == crate::ChainOutput::Scan) || custom_scan).then(|| {
+                images.buffer(
+                    &self.device,
+                    "readback",
+                    img_bytes as u64,
+                    wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                )
+            });
 
         let frame = GpuFrameContext {
             device: &self.device,
@@ -2161,9 +2214,12 @@ impl WgpuBackend {
                 });
 
         let usm_sums_crop = match output {
-            crate::ChainOutput::GrainUsmSums { crop_x, crop_y, crop_w, crop_h } => {
-                Some((crop_x, crop_y, crop_w, crop_h))
-            }
+            crate::ChainOutput::GrainUsmSums {
+                crop_x,
+                crop_y,
+                crop_w,
+                crop_h,
+            } => Some((crop_x, crop_y, crop_w, crop_h)),
             _ => None,
         };
         let sums_only = usm_sums_crop.is_some();
@@ -2207,20 +2263,23 @@ impl WgpuBackend {
             .as_ref()
             .map(|gp| build_glare_state(&frame, gp, p.tile_origin));
 
-        let scanner_lens_blur_state = p.scanner_lens_blur_px.filter(|_| !sums_only).and_then(|sigma| {
-            (sigma > 0.0).then(|| {
-                build_simple_blur_state(
-                    &self.device,
-                    sigma,
-                    image.width,
-                    image.height,
-                    &buf_b,
-                    &buf_a,
-                    "scanner_lens",
-                    self,
-                )
-            })
-        });
+        let scanner_lens_blur_state =
+            p.scanner_lens_blur_px
+                .filter(|_| !sums_only)
+                .and_then(|sigma| {
+                    (sigma > 0.0).then(|| {
+                        build_simple_blur_state(
+                            &self.device,
+                            sigma,
+                            image.width,
+                            image.height,
+                            &buf_b,
+                            &buf_a,
+                            "scanner_lens",
+                            self,
+                        )
+                    })
+                });
 
         // ── Colour noise reduction state ─────────────────────────────────
         // In place on buf_b after the scanner lens blur, before unsharp.
@@ -2232,7 +2291,9 @@ impl WgpuBackend {
                 image.width,
                 image.height,
                 &buf_b,
-                &mut |label, bytes| images.buffer(&self.device, label, bytes, wgpu::BufferUsages::STORAGE),
+                &mut |label, bytes| {
+                    images.buffer(&self.device, label, bytes, wgpu::BufferUsages::STORAGE)
+                },
                 self,
             )
         });
@@ -2271,32 +2332,42 @@ impl WgpuBackend {
             .filter(|_| film_side)
             .map(|dp| build_dir_state(&frame, dp));
 
-        let enlarger_log_to_linear_state = p.enlarger_diffusion.as_ref().filter(|_| !sums_only).map(|_| {
-            build_log_to_linear_state(&self.device, n_pixels, print_exposure_scale, &buf_b, self)
-        });
-        let enlarger_diffusion_state =
-            p.enlarger_diffusion
-                .as_ref()
-                .filter(|_| !sums_only && !p.scan_film)
-                .map(|plan| {
-                    build_diffusion_state(
-                        &self.device,
-                        plan,
-                        image.width,
-                        image.height,
-                        &buf_b,
-                        &scratch,
-                        &mut |label, bytes| {
-                            images.buffer(
-                                &self.device,
-                                &format!("enlarger_{label}"),
-                                bytes,
-                                wgpu::BufferUsages::STORAGE,
-                            )
-                        },
-                        self,
-                    )
-                });
+        let enlarger_log_to_linear_state = p
+            .enlarger_diffusion
+            .as_ref()
+            .filter(|_| !sums_only)
+            .map(|_| {
+                build_log_to_linear_state(
+                    &self.device,
+                    n_pixels,
+                    print_exposure_scale,
+                    &buf_b,
+                    self,
+                )
+            });
+        let enlarger_diffusion_state = p
+            .enlarger_diffusion
+            .as_ref()
+            .filter(|_| !sums_only && !p.scan_film)
+            .map(|plan| {
+                build_diffusion_state(
+                    &self.device,
+                    plan,
+                    image.width,
+                    image.height,
+                    &buf_b,
+                    &scratch,
+                    &mut |label, bytes| {
+                        images.buffer(
+                            &self.device,
+                            &format!("enlarger_{label}"),
+                            bytes,
+                            wgpu::BufferUsages::STORAGE,
+                        )
+                    },
+                    self,
+                )
+            });
         let enlarger_linear_to_log_state = p
             .enlarger_diffusion
             .as_ref()
@@ -2764,10 +2835,22 @@ impl WgpuBackend {
             label: Some("bg_scan_lut"),
             layout: &pipe.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: rgb.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: output.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: table.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rgb.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: output.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: table.as_entire_binding(),
+                },
             ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -2865,7 +2948,10 @@ impl WgpuBackend {
 
     /// Without a canvas there's nothing to present on.
     #[cfg(not(target_arch = "wasm32"))]
-    #[expect(clippy::unused_self, reason = "trait-shaped presentation stub keeps the backend receiver")]
+    #[expect(
+        clippy::unused_self,
+        reason = "trait-shaped presentation stub keeps the backend receiver"
+    )]
     fn encode_present(
         &self,
         _encoder: &mut wgpu::CommandEncoder,
@@ -2969,11 +3055,21 @@ impl WgpuBackend {
     /// large render or export to the CPU. A side this render keeps is at
     /// most `film_cache_budget`, an eighth of the admission budget, which
     /// leaves a fifth of the VRAM besides.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_arch = "wasm32"
+    ))]
     fn admit(&self, bytes: u64) -> Result<(), String> {
         self.capacity.working_set(bytes)?;
         let kept = self.film_cache_bytes();
-        if kept > 0 && self.capacity.working_set(bytes.saturating_add(kept)).is_err() {
+        if kept > 0
+            && self
+                .capacity
+                .working_set(bytes.saturating_add(kept))
+                .is_err()
+        {
             tracing::debug!(bytes, kept, "film cache released to admit a render");
             crate::ComputeBackend::release_film_cache(self);
         }
@@ -3046,14 +3142,26 @@ impl WgpuBackend {
 
     /// `buffer`, which the chain being encoded made for itself, freed once
     /// the chain is submitted (`release_transient`; see `release`).
-    #[cfg_attr(not(target_arch = "wasm32"), expect(clippy::unused_self, reason = "buffer tracking is active only on wasm32 builds"))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::unused_self,
+            reason = "buffer tracking is active only on wasm32 builds"
+        )
+    )]
     fn transient(&self, buffer: wgpu::Buffer) -> wgpu::Buffer {
         #[cfg(target_arch = "wasm32")]
         self.transient.lock().unwrap().push(buffer.clone());
         buffer
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), expect(clippy::unused_self, reason = "buffer tracking is active only on wasm32 builds"))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::unused_self,
+            reason = "buffer tracking is active only on wasm32 builds"
+        )
+    )]
     fn release_transient(&self) {
         #[cfg(target_arch = "wasm32")]
         for buffer in self.transient.lock().unwrap().drain(..) {
@@ -3170,7 +3278,13 @@ struct Shown {
 /// Which pooled scan a shown image was made from, and how it's encoded.
 #[cfg(feature = "wgpu-backend")]
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(target_arch = "wasm32"), expect(dead_code, reason = "shown scan metadata is used only by wasm32 presentation"))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        dead_code,
+        reason = "shown scan metadata is used only by wasm32 presentation"
+    )
+)]
 struct ShownScan {
     /// Its render's [`ImageSet::generation`].
     generation: u64,
@@ -4153,7 +4267,8 @@ impl FilmChainReadback {
                 match self.mapped.try_recv() {
                     Ok(res) => break res,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                        self.device_lost
+                            .store(true, std::sync::atomic::Ordering::Release);
                         return Err("GPU readback channel disconnected (device lost)".into());
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -4162,7 +4277,8 @@ impl FilmChainReadback {
                     return Err("GPU device lost during render".into());
                 }
                 if web_time::Instant::now() >= deadline {
-                    self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                    self.device_lost
+                        .store(true, std::sync::atomic::Ordering::Release);
                     tracing::error!("GPU readback timed out after 30 s; marking device lost");
                     return Err("GPU readback timed out".into());
                 }
@@ -4174,12 +4290,14 @@ impl FilmChainReadback {
         let map_result = {
             self.device.poll(wgpu::Maintain::Wait);
             self.mapped.recv().map_err(|_| {
-                self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                self.device_lost
+                    .store(true, std::sync::atomic::Ordering::Release);
                 "GPU readback channel disconnected".to_string()
             })?
         };
         map_result.map_err(|e| {
-            self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+            self.device_lost
+                .store(true, std::sync::atomic::Ordering::Release);
             format!("GPU buffer map failed: {e}")
         })?;
         let gpu_wait_ms = self.t_start.elapsed().as_secs_f32() * 1000.0 - self.cpu_setup_ms;
@@ -4279,7 +4397,13 @@ impl ImagePool {
 
     /// Explicitly destroy buffers rather than waiting for worker-side JS GC.
     /// Includes unused buffers defensively, even though `put()` drains those.
-    #[cfg_attr(not(test), expect(dead_code, reason = "explicit pool teardown kept for backend resource release"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "explicit pool teardown kept for backend resource release"
+        )
+    )]
     fn clear(&self) {
         for set in self.0.lock().unwrap().drain(..) {
             for (_, buffer) in set.used.iter().chain(&set.free) {
@@ -4291,7 +4415,13 @@ impl ImagePool {
     /// The scan (`img_b`) of render `generation`, of `size`, while the pool
     /// still holds that render's buffers unchanged: no later render has
     /// taken them, and they weren't let go.
-    #[cfg_attr(not(test), expect(dead_code, reason = "pooled scan accessor kept for backend presentation"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "pooled scan accessor kept for backend presentation"
+        )
+    )]
     fn scan(&self, generation: u64, size: (u32, u32)) -> Option<wgpu::Buffer> {
         let sets = self.0.lock().unwrap();
         let set = sets
@@ -4866,7 +4996,10 @@ impl ComputeBackend for WgpuBackend {
             params.film_chain_effects(),
         )
         .ok()?;
-        match self.start_film_chain(params, crate::ChainOutput::Scan, Box::new(|| {})).try_finish() {
+        match self
+            .start_film_chain(params, crate::ChainOutput::Scan, Box::new(|| {}))
+            .try_finish()
+        {
             Ok(crate::ChainResult::Scan(image)) => Some(image),
             Ok(_) => unreachable!("a scan was asked for"),
             Err(err) => {
@@ -4894,7 +5027,12 @@ impl ComputeBackend for WgpuBackend {
         Some(Box::new(self.start_film_chain(params, output, on_mapped)))
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_arch = "wasm32"
+    ))]
     fn image_capacity(&self, width: u32, height: u32) -> Result<(), String> {
         if self.is_device_lost() {
             return Err("GPU device lost".into());
@@ -4904,17 +5042,32 @@ impl ComputeBackend for WgpuBackend {
     }
 
     fn max_image_pixels(&self) -> Option<u64> {
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        ))]
         {
             Some(self.capacity.max_image_pixels())
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android",
+            target_arch = "wasm32"
+        )))]
         {
             None
         }
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_arch = "wasm32"
+    ))]
     fn film_chain_capacity_for(
         &self,
         width: u32,
@@ -4956,7 +5109,9 @@ impl ComputeBackend for WgpuBackend {
         if let Some(cp) = effects.chroma_denoise {
             let grid = cp.grid_bytes(width, height);
             self.capacity.buffer(grid / 2, "colour noise grid")?;
-            bytes = bytes.checked_add(grid).ok_or("colour noise working-set overflow")?;
+            bytes = bytes
+                .checked_add(grid)
+                .ok_or("colour noise working-set overflow")?;
         }
         self.admit(bytes)
     }
@@ -5079,7 +5234,10 @@ fn fir_radius(sigma: f64) -> u32 {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_ref_blur(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5101,7 +5259,10 @@ fn build_ref_blur(
 /// [`build_ref_blur`] for the channels set in `active` only; the others are
 /// left as they are in `out`.
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_ref_blur_channels(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5250,7 +5411,11 @@ fn build_ref_blur_channels(
                 (mid, out)
             };
             let params = FirParams {
-                accumulate: if vertical == 0 { 0 } else { u32::from(accumulate) },
+                accumulate: if vertical == 0 {
+                    0
+                } else {
+                    u32::from(accumulate)
+                },
                 scale: if vertical == 0 { [1.0; 4] } else { fir.scale },
                 ..fir
             };
@@ -5467,9 +5632,15 @@ struct IirCascade {
     g2: f64,
     c2: f64,
     /// For tests: the second section's other coefficient and the real pole.
-    #[cfg_attr(not(test), expect(dead_code, reason = "reference filter coefficient checked by tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "reference filter coefficient checked by tests")
+    )]
     c1: f64,
-    #[cfg_attr(not(test), expect(dead_code, reason = "reference filter pole checked by tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "reference filter pole checked by tests")
+    )]
     p: f64,
 }
 
@@ -5554,7 +5725,10 @@ fn mat3_pow(m: [[f64; 3]; 3], mut e: u32) -> [[f64; 3]; 3] {
 /// Blurs for `scale · exponential_filter(src, λ)` per channel: the three
 /// Gaussians of [`EXPONENTIAL_GAUSSIAN_FIT`] accumulated into `out`.
 #[cfg(all(test, feature = "wgpu-backend"))]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_ref_exponential_blur(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5600,7 +5774,10 @@ fn build_ref_exponential_blur(
 /// profile. Measured against the old shader at 10.7 MP: 0.058% RMSE on the
 /// final frame (grain/glare off) and 1.7× faster for halation + DIR.
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_exp_tail(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5646,56 +5823,57 @@ fn build_exp_tail(
         b[c] = 1.0 - a[c];
     }
     let mut passes = Vec::with_capacity(4);
-    let mut push = |vertical: u32, backward: u32, accumulate: bool, scale: [f32; 3], label: &str| {
-        let params = ExpParams {
-            width,
-            height,
-            vertical,
-            backward,
-            accumulate: u32::from(accumulate),
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-            a,
-            b,
-            scale: [scale[0], scale[1], scale[2], 0.0],
+    let mut push =
+        |vertical: u32, backward: u32, accumulate: bool, scale: [f32; 3], label: &str| {
+            let params = ExpParams {
+                width,
+                height,
+                vertical,
+                backward,
+                accumulate: u32::from(accumulate),
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+                a,
+                b,
+                scale: [scale[0], scale[1], scale[2], 0.0],
+            };
+            let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{label}_params")),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(&format!("{label}_bg")),
+                layout: &pipeline.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: src.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: mid.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: out.as_entire_binding(),
+                    },
+                ],
+            });
+            let units = if vertical == 0 { 3 * height } else { 3 * width };
+            passes.push(RefBlurPass {
+                _params_buf: params_buf,
+                _kernel_buf: None,
+                pipeline: pipeline.clone(),
+                bg,
+                workgroups: linear_dispatch_grid(units, pipeline.workgroup_size),
+            });
         };
-        let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&format!("{label}_params")),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&format!("{label}_bg")),
-            layout: &pipeline.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: src.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: mid.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: out.as_entire_binding(),
-                },
-            ],
-        });
-        let units = if vertical == 0 { 3 * height } else { 3 * width };
-        passes.push(RefBlurPass {
-            _params_buf: params_buf,
-            _kernel_buf: None,
-            pipeline: pipeline.clone(),
-            bg,
-            workgroups: linear_dispatch_grid(units, pipeline.workgroup_size),
-        });
-    };
     push(0, 0, false, [1.0; 3], &format!("{label}_row_fwd"));
     push(0, 1, false, [1.0; 3], &format!("{label}_row_bwd"));
     push(1, 0, false, [1.0; 3], &format!("{label}_col_fwd"));
@@ -6090,7 +6268,10 @@ struct Fft2d {
 #[cfg(feature = "wgpu-backend")]
 impl Fft2d {
     /// Stages for a transform starting in A (`start_in_a`) or B.
-    #[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "GPU pass setup needs the full parameter set"
+    )]
     fn new(
         device: &wgpu::Device,
         backend: &WgpuBackend,
@@ -6262,7 +6443,10 @@ fn exponential_sampling_moments(lambda: f64) -> (f64, f64) {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_diffusion_state(
     device: &wgpu::Device,
     plan: &crate::DiffusionGpuPlan,
@@ -6523,7 +6707,10 @@ struct SimpleBlurState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_simple_blur_state(
     device: &wgpu::Device,
     sigma: f32,
@@ -7359,18 +7546,49 @@ fn build_chroma_denoise_state(
             label: Some("chroma_denoise_bg"),
             layout: &pipeline.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: dst.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: src.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: dst.as_entire_binding(),
+                },
             ],
         });
-        (DispatchJob { _params_buf: params_buf, pipeline, bg }, n)
+        (
+            DispatchJob {
+                _params_buf: params_buf,
+                pipeline,
+                bg,
+            },
+            n,
+        )
     };
     ChromaDenoiseState {
         passes: vec![
-            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_down.wgsl"), cells, buf_b, &means),
-            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_bilateral.wgsl"), cells, &means, &filtered),
-            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_apply.wgsl"), width * height, &filtered, buf_b),
+            job(
+                include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_down.wgsl"),
+                cells,
+                buf_b,
+                &means,
+            ),
+            job(
+                include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_bilateral.wgsl"),
+                cells,
+                &means,
+                &filtered,
+            ),
+            job(
+                include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_apply.wgsl"),
+                width * height,
+                &filtered,
+                buf_b,
+            ),
         ],
     }
 }
@@ -7405,7 +7623,10 @@ struct UnsharpState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 fn build_unsharp_state(
     device: &wgpu::Device,
     up: &crate::UnsharpGpuParams,
@@ -7775,12 +7996,18 @@ fn build_gamut_state(
         rgb_to_xyz: [[f32; 4]; 3],
         xyz_to_rgb: [[f32; 4]; 3],
         cam16_white: [f32; 4],
+        u4_controls: [f32; 4],
+        u4_flags: [u32; 4],
+        output2working: [[f32; 4]; 3],
+        working2output: [[f32; 4]; 3],
     }
     let rows = |m: [[f32; 3]; 3]| m.map(|r| [r[0], r[1], r[2], 0.0]);
     let lightness = match gp.lightness {
         Some([t, l, p]) => [t, l, p, 1.0],
         None => [0.0, 1.0, 1.0, 0.0],
     };
+    let u4 = gp.bhs_u4;
+    let u4_rows = |m: [[f32; 3]; 3]| m.map(|r| [r[0], r[1], r[2], 0.0]);
     let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gamut_params"),
         contents: bytemuck::bytes_of(&GamutParams {
@@ -7799,6 +8026,12 @@ fn build_gamut_state(
                 gp.cam16_d_rgb[2],
                 gp.cam16_a_w,
             ],
+            u4_controls: u4.map_or([0.0, 0.8, 1.4, 0.0], |u| {
+                [u.amount, u.threshold, u.reach, 0.0]
+            }),
+            u4_flags: u4.map_or([0; 4], |u| [u.working_space, u.show_affected as u32, 0, 0]),
+            output2working: u4_rows(u4.map_or([[0.0; 3]; 3], |u| u.output_to_working)),
+            working2output: u4_rows(u4.map_or([[0.0; 3]; 3], |u| u.working_to_output)),
         }),
         usage: wgpu::BufferUsages::UNIFORM,
     });
@@ -7890,7 +8123,10 @@ enum GrainPass {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GPU pass setup needs the full parameter set"
+)]
 #[expect(
     clippy::needless_range_loop,
     reason = "layer index drives both the sigma lookup and the layer count"
@@ -8698,7 +8934,10 @@ mod grain_tests {
     /// exactly once: `dst += 1 · src` with src = 1 leaves 0 where a thread
     /// was missed and 2 where one ran twice.
     #[test]
-    #[expect(clippy::float_cmp, reason = "sentinel check expects an exact 1.0 write" )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "sentinel check expects an exact 1.0 write"
+    )]
     fn wrapped_linear_dispatch_writes_every_pixel_once() {
         let Some(backend) = WgpuBackend::new() else {
             eprintln!("no GPU adapter; skipping");
@@ -9433,7 +9672,17 @@ mod grain_tests {
         };
         let lambda = [1.9f32; 3];
         let old = build_ref_exponential_blur(
-            &backend.device, &backend, w, h, &src, &mid, &out, lambda, [1.0; 3], false, "old_scatter",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            lambda,
+            [1.0; 3],
+            false,
+            "old_scatter",
         );
         let old_ms = time(&|e| {
             for b in &old {
@@ -9441,15 +9690,38 @@ mod grain_tests {
             }
         });
         let new = build_exp_tail(
-            &backend.device, &backend, w, h, &src, &mid, &out, lambda, [1.0; 3], false, "new_scatter",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            lambda,
+            [1.0; 3],
+            false,
+            "new_scatter",
         );
         assert_eq!(new.passes.len(), 4);
         let new_ms = time(&|e| new.encode(e));
-        eprintln!("scatter tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x", old_ms / new_ms);
+        eprintln!(
+            "scatter tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x",
+            old_ms / new_ms
+        );
 
         let dir_lambda = [40.0f32; 3];
         let old = build_ref_exponential_blur(
-            &backend.device, &backend, w, h, &src, &mid, &out, dir_lambda, [0.03; 3], false, "old_dir",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            dir_lambda,
+            [0.03; 3],
+            false,
+            "old_dir",
         );
         let old_ms = time(&|e| {
             for b in &old {
@@ -9457,10 +9729,23 @@ mod grain_tests {
             }
         });
         let new = build_exp_tail(
-            &backend.device, &backend, w, h, &src, &mid, &out, dir_lambda, [0.03; 3], false, "new_dir",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            dir_lambda,
+            [0.03; 3],
+            false,
+            "new_dir",
         );
         let new_ms = time(&|e| new.encode(e));
-        eprintln!("DIR tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x", old_ms / new_ms);
+        eprintln!(
+            "DIR tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x",
+            old_ms / new_ms
+        );
 
         // Output comparison on a single bright point.
         let (ow, oh) = (256u32, 256u32);
@@ -9468,22 +9753,38 @@ mod grain_tests {
         let input: Vec<f32> = (0..ow * oh)
             .flat_map(|i| {
                 let (x, y) = (i % ow, i / ow);
-                let v = if x.abs_diff(ow / 2) <= 1 && y.abs_diff(oh / 2) <= 1 { 1.0 } else { 0.05 };
+                let v = if x.abs_diff(ow / 2) <= 1 && y.abs_diff(oh / 2) <= 1 {
+                    1.0
+                } else {
+                    0.05
+                };
                 [v; 3]
             })
             .collect();
         assert_eq!(input.len(), on);
         let mk_img = |label: &str| {
-            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(&input),
-                usage,
-            })
+            backend
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(&input),
+                    usage,
+                })
         };
         let (src_a, mid_a, out_a) = (mk_img("src_a"), mk_img("mid_a"), mk_img("out_a"));
         let (src_b, mid_b, out_b) = (mk_img("src_b"), mk_img("mid_b"), mk_img("out_b"));
         let old = build_ref_exponential_blur(
-            &backend.device, &backend, ow, oh, &src_a, &mid_a, &out_a, lambda, [1.0; 3], false, "cmp_old",
+            &backend.device,
+            &backend,
+            ow,
+            oh,
+            &src_a,
+            &mid_a,
+            &out_a,
+            lambda,
+            [1.0; 3],
+            false,
+            "cmp_old",
         );
         let old = run_and_read(&backend, &out_a, on * 4, |e| {
             for b in &old {
@@ -9491,7 +9792,17 @@ mod grain_tests {
             }
         });
         let new = build_exp_tail(
-            &backend.device, &backend, ow, oh, &src_b, &mid_b, &out_b, lambda, [1.0; 3], false, "cmp_new",
+            &backend.device,
+            &backend,
+            ow,
+            oh,
+            &src_b,
+            &mid_b,
+            &out_b,
+            lambda,
+            [1.0; 3],
+            false,
+            "cmp_new",
         );
         let new = run_and_read(&backend, &out_b, on * 4, |e| new.encode(e));
         let mut worst = 0.0f32;
@@ -9587,17 +9898,29 @@ mod grain_tests {
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
         let mk = |label: &str, data: &[f32]| {
-            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(data),
-                usage,
-            })
+            backend
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(data),
+                    usage,
+                })
         };
         let src = mk("exp_src", &input);
         let mid = mk("exp_mid", &vec![0.0; n]);
         let out = mk("exp_out", &vec![0.0; n]);
         let filter = build_exp_tail(
-            &backend.device, &backend, w, h, &src, &mid, &out, lambda, scale, false, "exp_test",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            lambda,
+            scale,
+            false,
+            "exp_test",
         );
         let got = run_and_read(&backend, &out, n * 4, |e| filter.encode(e));
         let worst = expected
@@ -9627,17 +9950,29 @@ mod grain_tests {
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
         let mk = |label: &str, data: &[f32]| {
-            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(data),
-                usage,
-            })
+            backend
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(data),
+                    usage,
+                })
         };
         let src = mk("exp_src", &input);
         let mid = mk("exp_mid", &vec![0.0; n]);
         let out = mk("exp_out", &base);
         let filter = build_exp_tail(
-            &backend.device, &backend, w, h, &src, &mid, &out, lambda, scale, true, "exp_acc_test",
+            &backend.device,
+            &backend,
+            w,
+            h,
+            &src,
+            &mid,
+            &out,
+            lambda,
+            scale,
+            true,
+            "exp_acc_test",
         );
         let got = run_and_read(&backend, &out, n * 4, |e| filter.encode(e));
         let worst = expected
@@ -9875,7 +10210,12 @@ mod grain_tests {
             let od = dmax / f64::from(npp[c]);
             let expected_mean = lambda * p * od * sat - f64::from(density_min[c]);
             let expected_var = lambda * p * (od * sat).powi(2);
-            let values: Vec<f64> = out.iter().skip(c).step_by(3).map(|&v| f64::from(v)).collect();
+            let values: Vec<f64> = out
+                .iter()
+                .skip(c)
+                .step_by(3)
+                .map(|&v| f64::from(v))
+                .collect();
             let mean = values.iter().sum::<f64>() / n as f64;
             let var = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
             let mean_tol = 5.0 * (expected_var / n as f64).sqrt() + 1e-5;

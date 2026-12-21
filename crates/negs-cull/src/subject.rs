@@ -1,4 +1,4 @@
-//! Subject vs background sharpness, translated from `OpenPhotoCull`
+//! Subject versus background sharpness for Negs culling.
 //! `compute_subject_focus`. Boxes are normalized with Vision's bottom-left origin.
 
 use image::GrayImage;
@@ -75,7 +75,11 @@ pub fn compute_subject_focus(
     let bg_mean = bg_sum / u64_f64(bg_count);
     let bg_var = (bg_sum_sq / u64_f64(bg_count)) - (bg_mean * bg_mean);
 
-    let focus_ratio = if bg_var > 0.001 { subj_var / bg_var } else { 10.0 };
+    let focus_ratio = if bg_var > 0.001 {
+        subj_var / bg_var
+    } else {
+        10.0
+    };
 
     let verdict = if subj_var >= FOCUS_THRESHOLD && focus_ratio >= FOCUS_RATIO {
         "SubjectSharp"
@@ -102,7 +106,11 @@ mod tests {
     use image::Luma;
 
     fn checker(x: u32, y: u32, scale: u32) -> u8 {
-        if ((x / scale) ^ (y / scale)) & 1 == 0 { 0 } else { 255 }
+        if ((x / scale) ^ (y / scale)) & 1 == 0 {
+            0
+        } else {
+            255
+        }
     }
 
     #[test]

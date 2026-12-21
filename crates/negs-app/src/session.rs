@@ -1,7 +1,7 @@
 //! The editing session saved at quit and the app's preferences. Small JSON
 //! files in `%APPDATA%\Negs`; the catalog cache lives in `%LOCALAPPDATA%\Negs`.
 //! `NEGS_PROFILE_DIR` moves all three, for tests and benchmarks.
-//! Mirrors `Session.swift` and the macOS app's UserDefaults keys.
+//! Session state and preference keys.
 
 use std::path::{Path, PathBuf};
 
@@ -55,7 +55,13 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let staging = negs_library::sidecar::staging_path(path);
-    std::fs::write(&staging, data)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staging)
+        .with_context(|| format!("creating {}", staging.display()))?;
+    std::io::Write::write_all(&mut file, data)?;
+    file.sync_all()?;
     crate::platform::replace_file(&staging, path)
 }
 
@@ -104,7 +110,15 @@ impl EditorSession {
 
     pub fn validate(&self) -> Result<()> {
         let crop = &self.state.crop;
-        let values = [crop.rect.x, crop.rect.y, crop.rect.width, crop.rect.height, crop.custom.width, crop.custom.height, crop.angle];
+        let values = [
+            crop.rect.x,
+            crop.rect.y,
+            crop.rect.width,
+            crop.rect.height,
+            crop.custom.width,
+            crop.custom.height,
+            crop.angle,
+        ];
         let rotation = self.state.value("io.rotate_cw").as_f64().unwrap_or(-1.0);
         let ok = self.schema == Self::SCHEMA
             && self.source.is_absolute()
@@ -132,13 +146,17 @@ pub struct SessionStore {
 
 impl Default for SessionStore {
     fn default() -> Self {
-        Self { file: settings_dir().join("session.json") }
+        Self {
+            file: settings_dir().join("session.json"),
+        }
     }
 }
 
 impl SessionStore {
     pub fn load(&self) -> Result<Option<EditorSession>> {
-        let Ok(metadata) = std::fs::metadata(&self.file) else { return Ok(None) };
+        let Ok(metadata) = std::fs::metadata(&self.file) else {
+            return Ok(None);
+        };
         if metadata.len() > 1_048_576 {
             bail!("The previous editing session is too large to restore.");
         }
@@ -192,6 +210,8 @@ pub struct Preferences {
     /// Each tab's section order, `tab:title,title|…`; empty is the schema's
     /// own (`inspectorBlockOrder`).
     pub inspector_block_order: String,
+    /// Adjustment panel destinations, `title=tab|…`; empty uses schema defaults.
+    pub inspector_panel_tabs: String,
     pub export_engine: String,
     pub output_format: String,
     pub export_edge: String,
@@ -301,6 +321,12 @@ pub struct Preferences {
     /// it; "off" or a mode.
     #[serde(default)]
     pub overlay_mode: String,
+    #[serde(default = "scope_working_space_default")]
+    /// U2 input space, global across photographs.
+    pub scope_working_space: String,
+    #[serde(default = "scope_skin_hue_default")]
+    /// U2 skin hue center, 0–60 degrees.
+    pub scope_skin_hue: f64,
     /// The scope's height in DIPs, dragged with the handle below it.
     pub scope_height: f64,
     /// Starred stock ids, in the order starred. Ids the catalog no longer has
@@ -379,10 +405,21 @@ fn mask_opacity_default() -> f64 {
 fn mask_brush_default() -> f64 {
     80.0
 }
+fn scope_working_space_default() -> String {
+    "rec709".into()
+}
+fn scope_skin_hue_default() -> f64 {
+    20.0
+}
 
 /// Starred for new users, as on the web and the Mac; once they change the
 /// list, theirs is kept, even when empty.
-pub const DEFAULT_FAVORITE_FILMS: [&str; 4] = ["kodak_gold_200", "kodak_portra_400", "kodak_ektar_100", "fujifilm_c200"];
+pub const DEFAULT_FAVORITE_FILMS: [&str; 4] = [
+    "kodak_gold_200",
+    "kodak_portra_400",
+    "kodak_ektar_100",
+    "fujifilm_c200",
+];
 
 /// The scope's heights in DIPs; it starts at the smallest, leaving the room
 /// to the controls.
@@ -400,6 +437,7 @@ impl Default for Preferences {
             inspector_pane: "Adjustments".into(),
             inspector_tab_order: String::new(),
             inspector_block_order: String::new(),
+            inspector_panel_tabs: String::new(),
             export_engine: "fast".into(),
             output_format: "png".into(),
             export_edge: "full".into(),
@@ -441,6 +479,8 @@ impl Default for Preferences {
             more_adjustments: String::new(),
             scope_mode: "Histogram".into(),
             overlay_mode: "off".into(),
+            scope_working_space: "rec709".into(),
+            scope_skin_hue: 20.0,
             scope_height: SCOPE_HEIGHTS.0,
             favorite_films: DEFAULT_FAVORITE_FILMS.iter().map(|s| s.to_string()).collect(),
             favorite_papers: vec![],
@@ -615,9 +655,18 @@ mod tests {
 
     #[test]
     fn removing_app_data_takes_both_folders_and_nothing_beside_them() {
-        let root = std::env::temp_dir().join(format!("negs-remove-app-data-{}", std::process::id()));
-        let (settings, cache, photos) = (root.join("Support/Negs"), root.join("Caches/Negs"), root.join("Photos"));
-        for dir in [settings.join("Presets"), cache.join("Thumbnails"), photos.clone()] {
+        let root =
+            std::env::temp_dir().join(format!("negs-remove-app-data-{}", std::process::id()));
+        let (settings, cache, photos) = (
+            root.join("Support/Negs"),
+            root.join("Caches/Negs"),
+            root.join("Photos"),
+        );
+        for dir in [
+            settings.join("Presets"),
+            cache.join("Thumbnails"),
+            photos.clone(),
+        ] {
             std::fs::create_dir_all(&dir).unwrap();
         }
         std::fs::write(settings.join("settings.json"), b"{}").unwrap();
@@ -667,7 +716,9 @@ mod tests {
     #[test]
     fn sessions_round_trip_and_reject_missing_photographs() {
         let dir = std::env::temp_dir().join(format!("negs-session-{}", std::process::id()));
-        let store = SessionStore { file: dir.join("session.json") };
+        let store = SessionStore {
+            file: dir.join("session.json"),
+        };
         assert!(store.load().unwrap().is_none());
         store.save(&session()).unwrap();
         let text = std::fs::read_to_string(&store.file).unwrap();
@@ -693,7 +744,9 @@ mod tests {
         let mut saved = serde_json::to_value(session()).unwrap();
         saved.as_object_mut().unwrap().remove("workspace");
         saved["source"] = serde_json::json!(photo);
-        let store = SessionStore { file: dir.join("session.json") };
+        let store = SessionStore {
+            file: dir.join("session.json"),
+        };
         std::fs::write(&store.file, saved.to_string()).unwrap();
         let loaded = store.load().unwrap().unwrap();
         assert_eq!(loaded.workspace, Workspace::Library, "sessions from before the workspace open in the Library");
@@ -767,8 +820,19 @@ mod tests {
         assert!(old.fresh_edits && old.match_new_photos && !old.low_memory_export && !old.fast_grain && !old.lab_all_controls);
         let mut fast = old.clone();
         fast.fast_grain = true;
-        assert!(serde_json::to_string(&fast).unwrap().contains(r#""fastGrain":true"#));
-        assert_eq!((old.tab(), old.limit_preview, old.scope_height), ("Export", None, 88.0));
+        assert!(
+            serde_json::to_string(&fast)
+                .unwrap()
+                .contains(r#""fastGrain":true"#)
+        );
+        assert_eq!(
+            (old.tab(), old.limit_preview, old.scope_height),
+            ("Export", None, 88.0)
+        );
+        assert_eq!(
+            (old.scope_working_space.as_str(), old.scope_skin_hue),
+            ("rec709", 20.0)
+        );
         let lab: Preferences = serde_json::from_str(r#"{"inspectorTab": "Lab"}"#).unwrap();
         assert_eq!(lab.tab(), "Light", "Every file saved Lab as the default");
         let mut chosen = lab.clone();
@@ -781,7 +845,21 @@ mod tests {
         let kept: Preferences = serde_json::from_str(r#"{"freshEditsForNewPhotos": false, "autoPlaceNewImages": false, "limitPreview": true}"#).unwrap();
         assert!(!kept.fresh_edits && !kept.match_new_photos && kept.limits_preview());
         let text = serde_json::to_string(&kept).unwrap();
-        assert!(text.contains(r#""freshEditsForNewPhotos":false"#) && text.contains(r#""autoPlaceNewImages":false"#));
+        assert!(
+            text.contains(r#""freshEditsForNewPhotos":false"#)
+                && text.contains(r#""autoPlaceNewImages":false"#)
+        );
+    }
+
+    #[test]
+    fn u2_scope_settings_survive_preferences_round_trip() {
+        let mut prefs = Preferences::default();
+        prefs.scope_working_space = "acesCct".into();
+        prefs.scope_skin_hue = 37.5;
+        let restored: Preferences =
+            serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.scope_working_space, "acesCct");
+        assert_eq!(restored.scope_skin_hue, 37.5);
     }
 
     #[test]

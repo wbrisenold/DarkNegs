@@ -19,6 +19,7 @@ depends=(
   'libxcb'
   'mesa'
   'vulkan-icd-loader'
+  'openblas'
 )
 makedepends=(
   'git'
@@ -42,7 +43,9 @@ pkgver() {
 
 build() {
   cd "${pkgname}"
-  cargo build --release --locked -p spektrafilm-native -p spektrafilm-cli
+  cargo build --release --locked -p spektrafilm-native
+  cargo build --release --locked -p spektrafilm-cli --bin spektrafilm
+  cargo build --release --locked -p spektrafilm-cli --features precision-f64 --bin spektrafilm-f64
   cargo build --release --locked --manifest-path app/Cargo.toml
 }
 
@@ -52,6 +55,7 @@ package() {
   install -Dm755 target/release/spektrafilm-native "${pkgdir}/usr/lib/negs/spektrafilm-native"
   install -Dm755 target/release/spektrafilm "${pkgdir}/usr/lib/negs/spektrafilm"
   install -Dm755 target/release/spektrafilm-f64 "${pkgdir}/usr/lib/negs/spektrafilm-f64"
+  install -d "${pkgdir}/usr/share/negs"
   cp -a data "${pkgdir}/usr/share/negs/"
   install -Dm755 packaging/arch/negs-launcher "${pkgdir}/usr/bin/negs"
   # Pixmaps takes any icon size, so no hicolor directory has to match the PNG.

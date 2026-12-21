@@ -1,4 +1,4 @@
-//! Compare's view (ticket 46, `CompareCanvas.swift`; ported from
+//! Compare view (ticket 46), ported from
 //! `windows/src/ui/compare.rs`): it takes the canvas's place while
 //! comparing. Side by side, each photograph in its own frame: over it its
 //! number in a ring (the edited one's in pencil) and what the camera wrote

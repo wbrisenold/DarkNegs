@@ -17,7 +17,6 @@ members = [
 version = "0.21.0"
 edition = "2024"
 license = "AGPL-3.0-only"
-rust-version = "1.89"
 
 [workspace.dependencies]
 spektrafilm-core = { path = "crates/spektrafilm-core" }
@@ -32,7 +31,6 @@ rayon = "1.10"
 rand = "0.9"
 rand_distr = "0.5"
 image = { version = "0.25", default-features = false, features = ["tiff", "png", "jpeg"] }
-exr = "1.73"
 # No DX12 (Vulkan or Metal only, see WgpuBackend::new); the dependents pick features.
 wgpu = { version = "24", default-features = false }
 clap = { version = "4", features = ["derive"] }

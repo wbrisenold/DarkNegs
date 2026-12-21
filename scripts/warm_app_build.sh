@@ -96,11 +96,6 @@ fi
     exit 0
 }
 
-# One build at a time: a second warm build waits rather than contends.
-lock="${TMPDIR:-/tmp}/negs-warm-app-build.lock"
-exec 9>"$lock"
-command -v flock >/dev/null 2>&1 && flock 9
-
 started=$SECONDS
 if [[ -n "$helper_reason" ]]; then
     echo "== helper: cargo build --release -p spektrafilm-native =="

@@ -1,4 +1,4 @@
-//! Exposure analysis, translated from `OpenPhotoCull` `compute_exposure`.
+//! Exposure analysis for Negs culling.
 
 use image::GrayImage;
 

@@ -55,7 +55,9 @@ pub fn apply_couplers_preset(film: &Profile, dir: &mut DirCouplersParams) {
     } else {
         "negative"
     };
-    let Value::Object(mut fields) = serde_json::to_value(&*dir).expect("DirCouplersParams serializes") else {
+    let Value::Object(mut fields) =
+        serde_json::to_value(&*dir).expect("DirCouplersParams serializes")
+    else {
         unreachable!("DirCouplersParams is a struct");
     };
     let mut merged = Map::new();

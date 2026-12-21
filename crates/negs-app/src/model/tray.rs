@@ -6,7 +6,7 @@
 //! `ui/tray.rs`.
 
 use super::*;
-use crate::previews::{Trial, TrayVisit};
+use crate::previews::{TrayVisit, Trial};
 use crate::tray_rules::{self as rules, Cancel, Ending, Entry, Section, Submit};
 
 impl Model {
@@ -91,13 +91,19 @@ impl Model {
     /// shows exactly the edit tried, stands in on the canvas until that
     /// edit's develop is in.
     pub fn try_stock(&mut self, id: &str) {
-        let Some((paper, read_as)) = self.tray().map(|t| (t.paper, t.read_as)) else { return };
-        let Some(source) = self.source.clone() else { return };
+        let Some((paper, read_as)) = self.tray().map(|t| (t.paper, t.read_as)) else {
+            return;
+        };
+        let Some(source) = self.source.clone() else {
+            return;
+        };
         if id == crate::negative::STOCK_ID && !paper && !read_as {
             return self.try_negative();
         }
         // Only the tray's own kind: a film is never printed on as a paper.
-        let Some(stock) = self.stocks.iter().find(|s| s.paper == paper && s.id == id) else { return };
+        let Some(stock) = self.stocks.iter().find(|s| s.paper == paper && s.id == id) else {
+            return;
+        };
         if read_as && !crate::negative::readable(stock) {
             return;
         }
@@ -108,20 +114,36 @@ impl Model {
         // The tile shows this edit if it was made from the request it would
         // be made from before the change.
         let generation = self.source_generation;
-        let key = previews::Key::new(generation, &self.tile_command(&self.render_state(), stock, &source, generation));
+        let key = previews::Key::new(
+            generation,
+            &self.tile_command(&self.render_state(), stock, &source, generation),
+        );
         self.replace_state(next);
         self.mark(dirty::TRAY);
         if self.preview_current {
             return;
         }
-        let target = Target::Stock { id: id.to_owned(), paper };
-        let picture = self.previews.thumb(&target).filter(|t| t.shows(&key)).and_then(|t| t.image.as_ref()).and_then(|b| b.source.as_ref()).map(|s| {
-            let mut picture = crate::picture::Picture::new(s.rgba.clone(), s.width, s.height);
-            picture.wide = s.wide;
-            picture
-        });
+        let target = Target::Stock {
+            id: id.to_owned(),
+            paper,
+        };
+        let picture = self
+            .previews
+            .thumb(&target)
+            .filter(|t| t.shows(&key))
+            .and_then(|t| t.image.as_ref())
+            .and_then(|b| b.source.as_ref())
+            .map(|s| {
+                let mut picture = crate::picture::Picture::new(s.rgba.clone(), s.width, s.height);
+                picture.wide = s.wide;
+                picture
+            });
         if let Some(picture) = picture {
-            self.previews.trial = Some(Trial { picture, revision: self.revision, generation });
+            self.previews.trial = Some(Trial {
+                picture,
+                revision: self.revision,
+                generation,
+            });
             self.mark(dirty::CANVAS);
         }
     }
@@ -141,7 +163,9 @@ impl Model {
         let Some(tray) = self.tray() else { return };
         let current = self.tray_current(tray.paper, tray.read_as);
         let places = rules::places(&self.tray_sections());
-        let Some(place) = rules::step(&current, tray.in_favourites, offset, &places) else { return };
+        let Some(place) = rules::step(&current, tray.in_favourites, offset, &places) else {
+            return;
+        };
         if let Some(tray) = &mut self.previews.tray {
             tray.in_favourites = place.favourite;
         }
@@ -162,7 +186,9 @@ impl Model {
     /// stock being tried, as one undo step from the stock before the tray
     /// opened; Esc puts that one back (§5.1). Either closes the tray.
     pub fn end_tray(&mut self, keep: bool) {
-        let Some(tray) = self.previews.tray.take() else { return };
+        let Some(tray) = self.previews.tray.take() else {
+            return;
+        };
         let before = self.with_preferences(tray.before.clone());
         match rules::ending(keep, before, &self.state, tray.action()) {
             Ending::Nothing => {}
@@ -174,13 +200,22 @@ impl Model {
             Ending::Restore(before) => self.replace_state(before),
         }
         self.negative_tray_ended();
-        self.mark(dirty::TRAY | dirty::LAYOUT | dirty::PREVIEWS | dirty::CANVAS | dirty::INSPECTOR | dirty::CHROME);
+        self.mark(
+            dirty::TRAY
+                | dirty::LAYOUT
+                | dirty::PREVIEWS
+                | dirty::CANVAS
+                | dirty::INSPECTOR
+                | dirty::CHROME,
+        );
     }
 
     /// The tray's groups as shown (`StockTray.sections`): the favourites
     /// first, then each group; while searching only the matches.
     pub fn tray_sections(&self) -> Vec<Section> {
-        let Some(tray) = self.tray() else { return vec![] };
+        let Some(tray) = self.tray() else {
+            return vec![];
+        };
         let (paper, read_as) = (tray.paper, tray.read_as);
         let (mut films, papers) = (self.listed_films(), self.listed_papers());
         // Reading a negative: the colour negatives only.
@@ -192,8 +227,19 @@ impl Model {
         let matched = groups.into_iter().map(|g| Section::group(g.title, g.stocks.into_iter().map(entry).collect())).collect();
         // Films listed only (Settings › Fotufilm films).
         let listed = if paper { &papers } else { &films };
-        let favourites = self.favorite_stocks(paper).into_iter().filter(|s| listed.iter().any(|f| f.id == s.id)).map(entry).collect();
-        rules::with_scan(rules::sections(matched, favourites, &tray.query), paper, read_as, &tray.query, crate::negative::NAME)
+        let favourites = self
+            .favorite_stocks(paper)
+            .into_iter()
+            .filter(|s| listed.iter().any(|f| f.id == s.id))
+            .map(entry)
+            .collect();
+        rules::with_scan(
+            rules::sections(matched, favourites, &tray.query),
+            paper,
+            read_as,
+            &tray.query,
+            crate::negative::NAME,
+        )
     }
 
     /// The name of the stock the tray opened on, once another is tried.
@@ -203,12 +249,24 @@ impl Model {
         if tray.before_id == crate::negative::STOCK_ID {
             return tray.tried(&current).then(|| crate::negative::NAME.into());
         }
-        tray.tried(&current).then(|| self.stocks.iter().find(|s| s.paper == tray.paper && s.id == tray.before_id).map_or_else(|| tray.before_id.clone(), |s| s.name.clone()))
+        tray.tried(&current).then(|| {
+            self.stocks
+                .iter()
+                .find(|s| s.paper == tray.paper && s.id == tray.before_id)
+                .map_or_else(|| tray.before_id.clone(), |s| s.name.clone())
+        })
     }
 
     /// Typing in Search filters the film tray at once, and never edits the photograph.
     pub fn set_tray_query(&mut self, query: &str) {
-        let Some(tray) = self.previews.tray.as_mut().filter(|t| !t.paper && t.query != query) else { return };
+        let Some(tray) = self
+            .previews
+            .tray
+            .as_mut()
+            .filter(|t| !t.paper && t.query != query)
+        else {
+            return;
+        };
         tray.query = query.to_owned();
         // The thumbnails asked for follow the matches.
         self.mark(dirty::TRAY | dirty::PREVIEWS);

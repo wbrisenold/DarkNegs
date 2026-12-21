@@ -43,7 +43,7 @@ pub fn words(model: &negs_app::model::Model) -> Option<Words> {
             ..Default::default()
         });
     }
-    if let Some(words) = &model.lightroom.words {
+    if let Some(words) = &model.handoff.words {
         return Some(Words {
             text: words.clone(),
             ..Default::default()

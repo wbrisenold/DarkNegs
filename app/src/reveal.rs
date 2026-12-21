@@ -16,12 +16,11 @@ pub fn show(paths: &[PathBuf]) {
         return;
     }
     std::thread::spawn(move || {
-        if show_items(&files) {
-            return;
-        }
+        // Folio can ACK ShowItems without opening window; open parent first.
         if let Some(folder) = files[0].parent() {
             open_folder(folder);
         }
+        let _ = show_items(&files);
     });
 }
 

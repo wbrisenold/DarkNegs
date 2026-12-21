@@ -114,6 +114,10 @@ pub trait RawDecoder: Send + Sync {
 
 pub struct RawImage {
     pub image: ImageBuf,
+    /// FlashRaw applied native linear highlight reconstruction during decode.
+    pub native_highlight_reconstruction: bool,
+    /// Post-reconstruction linear-RGB pixels with any channel at or above 1.0.
+    pub highlight_range_pixels: usize,
     /// Camera-reported RAW WB gains in R/G1/B/G2 order, when available.
     pub as_shot_white_balance: Option<[Option<f32>; 4]>,
     /// The size of the whole read, upright as `image`, when this is a reduced
@@ -128,6 +132,10 @@ pub struct RawImage {
 
 pub struct DecodedRaw {
     pub image: ImageBuf,
+    /// As [`RawImage::native_highlight_reconstruction`].
+    pub native_highlight_reconstruction: bool,
+    /// As [`RawImage::highlight_range_pixels`].
+    pub highlight_range_pixels: usize,
     pub as_shot_white_balance: Option<[Option<f32>; 4]>,
     /// As [`RawImage::reduced_from`].
     pub reduced_from: Option<(u32, u32)>,
@@ -140,6 +148,8 @@ impl DecodedRaw {
     fn new(raw: RawImage, decoder: &dyn RawDecoder) -> Self {
         Self {
             image: raw.image,
+            native_highlight_reconstruction: raw.native_highlight_reconstruction,
+            highlight_range_pixels: raw.highlight_range_pixels,
             as_shot_white_balance: raw.as_shot_white_balance,
             reduced_from: raw.reduced_from,
             decoder: decoder.name(),
@@ -169,10 +179,28 @@ mod tests {
 
     #[test]
     fn every_saved_decoder_name_reads_and_develops_with_flashraw() {
-        for name in ["auto", "apple", "apple9", "apple8", "flashraw", "rawler", "libraw"] {
+        for name in [
+            "auto", "apple", "apple9", "apple8", "flashraw", "rawler", "libraw",
+        ] {
             assert!(name.parse::<RawDecoderPreference>().is_ok(), "{name}");
         }
         assert!("apple7".parse::<RawDecoderPreference>().is_err());
+    }
+
+    #[test]
+    fn decoded_raw_preserves_highlight_reconstruction_provenance() {
+        let raw = RawImage {
+            image: ImageBuf::from_data(1, 1, vec![0.0; 3]).unwrap(),
+            native_highlight_reconstruction: true,
+            highlight_range_pixels: 3,
+            as_shot_white_balance: None,
+            reduced_from: None,
+            lens_correction_supported: false,
+            decoder_version: None,
+        };
+        let decoded = DecodedRaw::new(raw, &super::flashraw_decoder::FlashRawDecoder);
+        assert!(decoded.native_highlight_reconstruction);
+        assert_eq!(decoded.highlight_range_pixels, 3);
     }
 
     #[test]

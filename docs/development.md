@@ -52,6 +52,11 @@ Use a temporary runtime directory for each session, run these commands from
 the checkout root, and set `WLR_RENDERER=gles2` so the GPUI window renders on
 headless Sway:
 
+Use `./bin/negs` without a photo argument for normal launch. It restores
+`$NEGS_PROFILE_DIR/session.json` when session source still exists; if no valid
+session exists, launcher opens first RAW under `$HOME/Pictures/PIC Imports`.
+Passing photo path keeps explicit-open behavior and bypasses session restore.
+
 ```sh
 session=/tmp/negs-ui-session
 mkdir -p "$session"/{run,home,profile,config,cache,data,state,out}

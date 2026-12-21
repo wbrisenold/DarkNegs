@@ -7,4 +7,3 @@ pub mod scopes;
 pub mod slider;
 pub mod text_input;
 pub mod tone_graph;
-pub mod wb_pad;

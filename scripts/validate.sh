@@ -402,5 +402,12 @@ if tests/preview_pipeline.sh; then ok "C28 preview pipeline contract"; else bad 
 if tests/export_pipeline.sh; then ok "C29 export pipeline contract"; else bad "C29 export pipeline contract"; fi
 if tests/edit_persistence.sh; then ok "C30 edit persistence contract"; else bad "C30 edit persistence contract"; fi
 
+# C31 headless harness hgui test (regression gate)
+if scripts/headless_ui_gate.sh >/dev/null 2>&1; then
+  ok "C31 headless harness hgui test"
+else
+  bad "C31 headless harness hgui test"
+fi
+
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

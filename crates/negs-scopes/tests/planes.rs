@@ -170,8 +170,8 @@ fn fixture() -> Vec<u8> {
             let scale = (u32::try_from(y / 32).expect("band fits u32") + 1) * 63;
             let offset = (y * FIX_W + x) * 4;
             for (channel, value) in base.iter().enumerate() {
-                data[offset + channel] = u8::try_from(u32::from(*value) * scale / 255)
-                    .expect("scaled channel <= 255");
+                data[offset + channel] =
+                    u8::try_from(u32::from(*value) * scale / 255).expect("scaled channel <= 255");
             }
         }
     }

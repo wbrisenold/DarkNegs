@@ -10,7 +10,7 @@ use gpui::{
     PathBuilder, Pixels, RenderImage, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::histogram::Histogram;
-use negs_app::overlay::Overlay;
+use negs_app::overlay::{Overlay, WorkingSpace};
 use negs_app::session::SCOPE_HEIGHTS;
 use negs_scopes::{Mode, SCOPE_H, SCOPE_W};
 
@@ -207,10 +207,16 @@ pub fn render_scopes<V: 'static>(
     histogram: Option<Histogram>,
     plane_img: Option<Arc<RenderImage>>,
     overlay: Overlay,
+    working_space: WorkingSpace,
+    skin_hue: f64,
+    scope_views_open: bool,
     theme: &GpuiTheme,
     cx: &mut Context<V>,
     on_select_mode: impl Fn(&mut V, Mode, &mut Window, &mut Context<V>) + Clone + 'static,
     on_overlay: impl Fn(&mut V, Overlay, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_toggle_scope_views: impl Fn(&mut V, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_working_space: impl Fn(&mut V, WorkingSpace, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_skin_hue: impl Fn(&mut V, f64, &mut Window, &mut Context<V>) + Clone + 'static,
     on_grip_down: impl Fn(&mut V, &MouseDownEvent, &mut Window, &mut Context<V>) + 'static,
 ) -> gpui::AnyElement {
     let grid_line = theme.line;
@@ -394,8 +400,28 @@ pub fn render_scopes<V: 'static>(
                 .child(option.label()),
         );
     }
+    let toggle_views = on_toggle_scope_views.clone();
+    let view_button = div()
+        .id("u2-scope-views")
+        .ml(px(8.0))
+        .px(px(5.0))
+        .cursor_pointer()
+        .text_size(px(9.0))
+        .text_color(if overlay.is_u2() {
+            theme.paper
+        } else {
+            theme.dim
+        })
+        .when(overlay.is_u2(), |el| el.bg(theme.paper.opacity(0.14)))
+        .on_click(cx.listener(move |this, _, window, cx| toggle_views(this, window, cx)))
+        .child(if overlay.is_u2() {
+            overlay.label()
+        } else {
+            "U2 ▾"
+        });
 
     div()
+        .relative()
         .w_full()
         .px(px(GUTTER))
         .pb(px(SCOPE_BOTTOM_PAD))
@@ -425,7 +451,8 @@ pub fn render_scopes<V: 'static>(
                 .h(px(SCOPE_TOOLS_HEIGHT))
                 .flex()
                 .items_center()
-                .child(tools),
+                .child(tools.flex_1())
+                .child(view_button),
         )
         // Borderless plot well in `bg`
         .child(
@@ -435,7 +462,6 @@ pub fn render_scopes<V: 'static>(
                 .h(px(scope_height as f32))
                 .rounded(px(3.0))
                 .bg(theme.canvas)
-                .overflow_hidden()
                 .child(plot_element)
                 .when(show_empty, |el| {
                     el.child(
@@ -478,6 +504,150 @@ pub fn render_scopes<V: 'static>(
                         .hover(move |s| s.bg(grip_hover)),
                 ),
         )
+        .when(scope_views_open, |root| {
+            let mut views = div()
+                .id("u2-scope-view-popover")
+                .absolute()
+                .top(px(-36.0))
+                .right(px(4.0))
+                .w(px(248.0))
+                .p(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .bg(theme.panel)
+                .border_1()
+                .border_color(theme.track)
+                .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(theme.dim)
+                        .child("BHS Pro · U2 Scope Views"),
+                );
+            let choices = [
+                (Overlay::U2Luminance, "Luminance"),
+                (Overlay::U2Saturation, "Saturation Map"),
+                (Overlay::U2Hue, "Hue Only"),
+                (Overlay::U2Skin, "Skin Check"),
+                (Overlay::U2Clipping, "Clipping"),
+                (Overlay::U2Gamut, "Gamut Warning"),
+                (Overlay::U2Red, "Red Channel"),
+                (Overlay::U2Green, "Green Channel"),
+                (Overlay::U2Blue, "Blue Channel"),
+                (Overlay::U2WarmCool, "Warm Cool Map"),
+            ];
+            for pair in choices.chunks(2) {
+                let mut row = div().flex().gap(px(4.0));
+                for (option, label) in pair.iter().copied() {
+                    let select = on_overlay.clone();
+                    row = row.child(
+                        div()
+                            .id(option.key())
+                            .flex_1()
+                            .px(px(5.0))
+                            .py(px(2.0))
+                            .cursor_pointer()
+                            .text_size(px(10.0))
+                            .text_color(if overlay == option {
+                                theme.paper
+                            } else {
+                                theme.label
+                            })
+                            .when(overlay == option, |el| el.bg(theme.paper.opacity(0.14)))
+                            .hover(|el| el.bg(theme.subtle_hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                select(this, option, window, cx)
+                            }))
+                            .child(label),
+                    );
+                }
+                views = views.child(row);
+            }
+            let mut spaces = div().flex().items_center().gap(px(4.0));
+            for (space, label) in [
+                (WorkingSpace::Rec709, "709 γ2.4"),
+                (WorkingSpace::DavinciWideGamut, "DaVinci WG"),
+                (WorkingSpace::AcesCct, "ACEScct"),
+            ] {
+                let select = on_working_space.clone();
+                spaces = spaces.child(
+                    div()
+                        .id(space.key())
+                        .flex_1()
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .cursor_pointer()
+                        .text_size(px(9.0))
+                        .text_color(if space == working_space {
+                            theme.paper
+                        } else {
+                            theme.dim
+                        })
+                        .when(space == working_space, |el| {
+                            el.bg(theme.paper.opacity(0.14))
+                        })
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| select(this, space, window, cx)),
+                        )
+                        .child(label),
+                );
+            }
+            views = views.child(spaces);
+            let change_hue = on_skin_hue.clone();
+            let mut hue = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(10.0));
+            hue = hue.child(div().text_color(theme.label).child("Skin hue"));
+            for (id, text, delta) in [
+                ("u2-skin-hue-down", "−", -0.5),
+                ("u2-skin-hue-up", "+", 0.5),
+            ] {
+                let change = change_hue.clone();
+                let button = div()
+                    .id(id)
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .cursor_pointer()
+                    .text_color(theme.paper)
+                    .hover(|el| el.bg(theme.subtle_hover))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| change(this, delta, window, cx)),
+                    )
+                    .child(text);
+                if delta < 0.0 {
+                    hue = hue.child(button);
+                } else {
+                    hue = hue.child(div().flex().items_center().gap(px(4.0)).child(button));
+                }
+            }
+            hue = hue.child(
+                div()
+                    .text_color(theme.paper)
+                    .child(format!("{skin_hue:.1}°")),
+            );
+            let reset_space = on_working_space.clone();
+            let reset_hue = on_skin_hue.clone();
+            hue = hue.child(
+                div()
+                    .id("u2-scope-reset")
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .cursor_pointer()
+                    .text_color(theme.dim)
+                    .hover(|el| el.bg(theme.subtle_hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        reset_space(this, WorkingSpace::Rec709, window, cx);
+                        reset_hue(this, 20.0 - skin_hue, window, cx);
+                    }))
+                    .child("Reset"),
+            );
+            views = views.child(hue);
+            root.child(views)
+        })
         .into_any_element()
 }
 

@@ -8,19 +8,13 @@ use spektrafilm_core::{
     params::RuntimeParams,
     pipeline::{Pipeline, clip_to_display},
     post::{PostParams, PostProcess},
-    profile,
-    stages,
+    profile, stages,
     tiled_export::{
-        DEFAULT_MAX_TILE_HALO, ExportFinish, ExportSource, export_tiled_rgb8,
-        export_tiled_to_file, quantize_scalar_u8,
+        DEFAULT_MAX_TILE_HALO, ExportFinish, ExportSource, export_tiled_rgb8, export_tiled_to_file,
+        quantize_scalar_u8,
     },
 };
 use spektrafilm_gpu::{ComputeBackend, cpu_backend::CpuBackend};
-#[cfg(target_arch = "wasm32")]
-use spektrafilm_io::{
-    bounded::CompactRawSensor,
-    raw::{RawDecodeOptions, RawDecoderPreference, decode_raw},
-};
 use spektrafilm_io::{
     InputColour, RawWhiteBalance,
     border::{BorderOptions, BorderStyle, add_border},
@@ -29,6 +23,11 @@ use spektrafilm_io::{
     metadata::{ImageMetadata, read_metadata},
     raw::LensCorrection,
     save::{SaveOptions, save_image_with_options, save_rgb8_with_options, save_rgb16_with_options},
+};
+#[cfg(target_arch = "wasm32")]
+use spektrafilm_io::{
+    bounded::CompactRawSensor,
+    raw::{RawDecodeOptions, RawDecoderPreference, decode_raw},
 };
 use spektrafilm_math::{
     image::ImageBuf,
@@ -69,7 +68,10 @@ fn whole_frame_rgb8(
     let mut scan = pipe
         .process_resident_borrowed(image, backend)
         .unwrap_or_else(|| pipe.process_with_backend(image.clone(), backend).0);
-    let encoding = Encoding::new(&pipe.params.io.output_color_space, pipe.params.io.output_cctf_encoding);
+    let encoding = Encoding::new(
+        &pipe.params.io.output_color_space,
+        pipe.params.io.output_cctf_encoding,
+    );
     clip_to_display(&mut scan, encoding.encoded);
     if !post.is_identity() {
         PostProcess::new(post, encoding.encoded, encoding.space.name).apply(&mut scan);
@@ -82,7 +84,10 @@ fn max_diff(a: &[u8], b: &[u8]) -> (u8, usize) {
     let mut max_d = 0u8;
     let mut diff_px = 0usize;
     for (pa, pb) in a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0) {
-        let d = pa[0].abs_diff(pb[0]).max(pa[1].abs_diff(pb[1])).max(pa[2].abs_diff(pb[2]));
+        let d = pa[0]
+            .abs_diff(pb[0])
+            .max(pa[1].abs_diff(pb[1]))
+            .max(pa[2].abs_diff(pb[2]));
         if d > 0 {
             diff_px += 1;
             max_d = max_d.max(d);
@@ -100,6 +105,7 @@ fn tiled_export_matches_whole_frame_byte_for_byte_on_gpu() {
     let mut params = RuntimeParams::default();
     params.io.apply_input_colour(&InputColour::raw("rawler"));
     params.io.render_look = Some(spektrafilm_core::params::RenderLook::BlenderAgxBase);
+    params.io.output_gamut_compress.algorithm = "bhs_u4".into();
     params.settings.serial_grain = false;
     // Keep halation & DIR off so no 150px-sigma IIR seg_len rounding masks grain/USM/glare/unsharp/Prep/Post parity.
     params.film_render.halation.active = false;
@@ -138,7 +144,11 @@ fn tiled_export_matches_whole_frame_byte_for_byte_on_gpu() {
     )
     .unwrap();
     assert_eq!((w, h), (640, 440));
-    assert!(report.total_tiles > 1, "expected multi-tile grid, got {}", report.total_tiles);
+    assert!(
+        report.total_tiles > 1,
+        "expected multi-tile grid, got {}",
+        report.total_tiles
+    );
     assert!(report.two_pass_usm, "expected two-pass global grain USM");
 
     let (max_d, diff_px) = max_diff(&whole, &tiled);
@@ -192,7 +202,10 @@ fn tiled_referent_gpu_lut_matches_whole_frame_output() {
     .unwrap();
     assert!(report.total_tiles > 1);
     let (max_d, diff_px) = max_diff(&whole, &tiled);
-    assert!(max_d <= 3, "Referent GPU LUT drift: max={max_d}, pixels={diff_px}");
+    assert!(
+        max_d <= 3,
+        "Referent GPU LUT drift: max={max_d}, pixels={diff_px}"
+    );
 }
 
 #[test]
@@ -266,7 +279,8 @@ fn cpu_fast_tiled_grain_is_seamless_across_tile_grids() {
 
     let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
     let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
-    let pipeline = Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
+    let pipeline =
+        Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
     let source = ExportSource::from_image(img);
 
     let (_, _, fast_a, rep_a) = export_tiled_rgb8(
@@ -336,7 +350,8 @@ fn cpu_fast_tiled_pass1_uses_fast_grain() {
 
     let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
     let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
-    let fast = Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
+    let fast =
+        Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
     params.settings.use_fast_stats = false;
     let exact = Pipeline::new_with_spectral(film, paper, params, &data).unwrap();
     let source = ExportSource::from_image(img);
@@ -367,7 +382,11 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
         &input_img,
         &input_path,
         Some(&meta),
-        &SaveOptions { bit_depth: Some(16), copy_metadata: true, ..SaveOptions::default() },
+        &SaveOptions {
+            bit_depth: Some(16),
+            copy_metadata: true,
+            ..SaveOptions::default()
+        },
     )
     .unwrap();
 
@@ -382,9 +401,19 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     params.post.contrast = 10.0;
 
     // 1. Axis-aligned crop + flip + rotate_cw + border + JPEG (fast RGB8 path)
-    let crop_axis = Crop { x: 0.1, y: 0.15, width: 0.75, height: 0.7, angle: 0.0 };
+    let crop_axis = Crop {
+        x: 0.1,
+        y: 0.15,
+        width: 0.75,
+        height: 0.7,
+        angle: 0.0,
+    };
     let border_opts = BorderOptions::default();
-    let save_jpg = SaveOptions { jpeg_quality: 92, copy_metadata: true, ..SaveOptions::default() };
+    let save_jpg = SaveOptions {
+        jpeg_quality: 92,
+        copy_metadata: true,
+        ..SaveOptions::default()
+    };
 
     let whole_jpg = tmp.join("whole_axis.jpg");
     let tiled_jpg = tmp.join("tiled_axis.jpg");
@@ -409,13 +438,24 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             .with_metering_preview(metering);
         let mut scan = pipe
             .process_resident_borrowed(&loaded.image, backend.as_ref())
-            .unwrap_or_else(|| pipe.process_with_backend(loaded.image.clone(), backend.as_ref()).0);
+            .unwrap_or_else(|| {
+                pipe.process_with_backend(loaded.image.clone(), backend.as_ref())
+                    .0
+            });
         let encoding = Encoding::new(&p.io.output_color_space, p.io.output_cctf_encoding);
         clip_to_display(&mut scan, encoding.encoded);
         PostProcess::new(&post, encoding.encoded, encoding.space.name).apply(&mut scan);
         let cropped = crop_axis.apply(&scan);
         let rotated = cropped.flipped_rotated_cw(true, 1);
-        let bordered = add_border(&rotated, BorderStyle::Solid, &border_opts, "kodak_portra_400", encoding, &data).unwrap();
+        let bordered = add_border(
+            &rotated,
+            BorderStyle::Solid,
+            &border_opts,
+            "kodak_portra_400",
+            encoding,
+            &data,
+        )
+        .unwrap();
         let src_meta = read_metadata(&input_path);
         save_image_with_options(&bordered, &whole_jpg, src_meta.as_ref(), &save_jpg).unwrap();
     }
@@ -454,8 +494,18 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     assert_eq!(out_meta.model.as_deref(), Some("Q3"));
 
     // 2. Straightened crop (angle != 0) + PNG (exact f32 bilinear per-tile path)
-    let crop_rot = Crop { x: 0.15, y: 0.15, width: 0.65, height: 0.65, angle: 7.5 };
-    let save_png = SaveOptions { bit_depth: Some(8), copy_metadata: true, ..SaveOptions::default() };
+    let crop_rot = Crop {
+        x: 0.15,
+        y: 0.15,
+        width: 0.65,
+        height: 0.65,
+        angle: 7.5,
+    };
+    let save_png = SaveOptions {
+        bit_depth: Some(8),
+        copy_metadata: true,
+        ..SaveOptions::default()
+    };
     let whole_png = tmp.join("whole_straight.png");
     let tiled_png = tmp.join("tiled_straight.png");
     {
@@ -479,7 +529,10 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             .with_metering_preview(metering);
         let mut scan = pipe
             .process_resident_borrowed(&loaded.image, backend.as_ref())
-            .unwrap_or_else(|| pipe.process_with_backend(loaded.image.clone(), backend.as_ref()).0);
+            .unwrap_or_else(|| {
+                pipe.process_with_backend(loaded.image.clone(), backend.as_ref())
+                    .0
+            });
         let encoding = Encoding::new(&p.io.output_color_space, p.io.output_cctf_encoding);
         clip_to_display(&mut scan, encoding.encoded);
         PostProcess::new(&post, encoding.encoded, encoding.space.name).apply(&mut scan);
@@ -520,8 +573,16 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
 
     // 3. Bounded fit export keeps full working resolution then fits like whole-frame.
     let fit = spektrafilm_io::resize::Fit::LongEdge(160);
-    let save_fit = SaveOptions { bit_depth: Some(16), copy_metadata: false, ..SaveOptions::default() };
-    let save_16 = SaveOptions { bit_depth: Some(16), copy_metadata: false, ..SaveOptions::default() };
+    let save_fit = SaveOptions {
+        bit_depth: Some(16),
+        copy_metadata: false,
+        ..SaveOptions::default()
+    };
+    let save_16 = SaveOptions {
+        bit_depth: Some(16),
+        copy_metadata: false,
+        ..SaveOptions::default()
+    };
     let whole_fit = tmp.join("whole_fit.png");
     let tiled_fit = tmp.join("tiled_fit.png");
     let whole_16 = tmp.join("whole16.png");
@@ -547,12 +608,16 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             .with_metering_preview(metering);
         let mut scan = pipe
             .process_resident_borrowed(&loaded.image, backend.as_ref())
-            .unwrap_or_else(|| pipe.process_with_backend(loaded.image.clone(), backend.as_ref()).0);
+            .unwrap_or_else(|| {
+                pipe.process_with_backend(loaded.image.clone(), backend.as_ref())
+                    .0
+            });
         let encoding = Encoding::new(&p.io.output_color_space, p.io.output_cctf_encoding);
         clip_to_display(&mut scan, encoding.encoded);
         PostProcess::new(&post, encoding.encoded, encoding.space.name).apply(&mut scan);
         save_image_with_options(&scan, &whole_16, None, &save_16).unwrap();
-        let fitted = spektrafilm_io::resize::fit(&scan, fit, encoding).expect("fit reduces the frame");
+        let fitted =
+            spektrafilm_io::resize::fit(&scan, fit, encoding).expect("fit reduces the frame");
         assert_eq!((fitted.width, fitted.height), (160, 107));
         save_image_with_options(&fitted, &whole_fit, None, &save_fit).unwrap();
     }
@@ -574,7 +639,10 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
         DEFAULT_MAX_TILE_HALO,
     )
     .unwrap();
-    assert!(rep_fit.total_tiles > 1, "bounded export still tiles at full working size");
+    assert!(
+        rep_fit.total_tiles > 1,
+        "bounded export still tiles at full working size"
+    );
     assert_eq!((rep_fit.source_width, rep_fit.source_height), (480, 320));
     assert_eq!((rep_fit.output_width, rep_fit.output_height), (160, 107));
     assert_eq!(
@@ -601,7 +669,10 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
         DEFAULT_MAX_TILE_HALO,
     )
     .unwrap();
-    assert!(rep_16.total_tiles > 1, "16-bit export tiles at full working size");
+    assert!(
+        rep_16.total_tiles > 1,
+        "16-bit export tiles at full working size"
+    );
     assert_eq!((rep_16.output_width, rep_16.output_height), (480, 320));
     assert_eq!(
         std::fs::read(&whole_16).unwrap(),
@@ -614,20 +685,47 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     let p8_b = tmp.join("direct8_b.png");
     let p16_a = tmp.join("direct16_a.tif");
     let p16_b = tmp.join("direct16_b.tif");
-    let rgb8: Vec<u8> = input_img.data.iter().map(|&v| quantize_scalar_u8(v)).collect();
+    let rgb8: Vec<u8> = input_img
+        .data
+        .iter()
+        .map(|&v| quantize_scalar_u8(v))
+        .collect();
     let rgb16: Vec<u16> = input_img
         .data
         .iter()
         .map(|&v| (to_f32(v).clamp(0.0, 1.0) * 65535.0).round_ties_even() as u16)
         .collect();
     save_image_with_options(&input_img, &p8_a, Some(&meta), &save_png).unwrap();
-    save_rgb8_with_options(&rgb8, input_img.width, input_img.height, &p8_b, Some(&meta), &save_png).unwrap();
+    save_rgb8_with_options(
+        &rgb8,
+        input_img.width,
+        input_img.height,
+        &p8_b,
+        Some(&meta),
+        &save_png,
+    )
+    .unwrap();
     assert_eq!(std::fs::read(&p8_a).unwrap(), std::fs::read(&p8_b).unwrap());
 
-    let save_tif16 = SaveOptions { bit_depth: Some(16), copy_metadata: true, ..SaveOptions::default() };
+    let save_tif16 = SaveOptions {
+        bit_depth: Some(16),
+        copy_metadata: true,
+        ..SaveOptions::default()
+    };
     save_image_with_options(&input_img, &p16_a, Some(&meta), &save_tif16).unwrap();
-    save_rgb16_with_options(&rgb16, input_img.width, input_img.height, &p16_b, Some(&meta), &save_tif16).unwrap();
-    assert_eq!(std::fs::read(&p16_a).unwrap(), std::fs::read(&p16_b).unwrap());
+    save_rgb16_with_options(
+        &rgb16,
+        input_img.width,
+        input_img.height,
+        &p16_b,
+        Some(&meta),
+        &save_tif16,
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&p16_a).unwrap(),
+        std::fs::read(&p16_b).unwrap()
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

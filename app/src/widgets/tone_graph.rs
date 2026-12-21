@@ -1,7 +1,7 @@
 //! Interactive Print Curves tone graph (`ToneGraphView`, `L22`) driven by
 //! `negs_app::tone_graph`, `model.tone_curve`, and `model.tone_controls()`.
 //!
-//! Matches SwiftUI's redesigned `ToneGraph.swift`:
+//! Matches redesigned tone graph:
 //! - Right-aligned inline `RGB · R · G · B` words (`11 pt` UI, active semibold
 //!   `paper` + `4 px` `PencilStroke` / Light Table highlighter).
 //! - Borderless `170 px` well in `theme.canvas` (`r = 3`), `line`/`track` grid,

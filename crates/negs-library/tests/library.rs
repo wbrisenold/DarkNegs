@@ -2,7 +2,7 @@
 //! copies in a temporary folder.
 
 use negs_library::edits::EditGroup;
-use negs_library::sidecar::{self, sidecar_path};
+use negs_library::sidecar::{self, LATEST_DEFAULTS, sidecar_path};
 use negs_library::{Config, EditState, Flag, FolderBin, Item, Json, Library};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,8 @@ impl Folder {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("photos")).expect("create test folder");
         for name in photos {
-            std::fs::write(dir.join("photos").join(name), name.as_bytes()).expect("write test photo");
+            std::fs::write(dir.join("photos").join(name), name.as_bytes())
+                .expect("write test photo");
         }
         Folder(dir)
     }
@@ -80,13 +81,25 @@ fn ratings_and_flags_are_written_and_undone_byte_for_byte() {
     let raw = folder.raw("a.jpg").unwrap();
     assert_eq!(raw.at("variants.0.rating").as_integer(), Some(4));
     assert_eq!(raw.get("negs").as_integer(), Some(1));
-    assert_eq!(raw.get("defaultsVersion").as_integer(), Some(3));
+    assert_eq!(
+        raw.get("defaultsVersion").as_integer(),
+        Some(LATEST_DEFAULTS)
+    );
     assert_eq!(raw.get("app").as_str(), Some("test"));
-    assert!(folder.sidecar("a.jpg").unwrap().contains("\"rating\" : 4"), "the Mac's spacing");
+    assert!(
+        folder.sidecar("a.jpg").unwrap().contains("\"rating\" : 4"),
+        "the Mac's spacing"
+    );
 
-    let note = library.change_rating(&[a.clone(), b.clone()], 1).note.unwrap();
+    let note = library
+        .change_rating(&[a.clone(), b.clone()], 1)
+        .note
+        .unwrap();
     assert_eq!((note.text.as_str(), note.count), ("Rating Raised", 2));
-    assert_eq!((library.summary(&a).rating, library.summary(&b).rating), (5, 1));
+    assert_eq!(
+        (library.summary(&a).rating, library.summary(&b).rating),
+        (5, 1)
+    );
     assert_eq!(library.undo_name(), Some("Rating"));
     let before = folder.sidecar("a.jpg");
     library.set_flag(std::slice::from_ref(&a), Some(Flag::Reject));
@@ -100,7 +113,14 @@ fn ratings_and_flags_are_written_and_undone_byte_for_byte() {
     assert_eq!(library.summary(&a).rating, 0);
     library.redo();
     assert_eq!(library.summary(&a).rating, 4);
-    assert_eq!(folder.raw("a.jpg").unwrap().at("variants.0.rating").as_integer(), Some(4));
+    assert_eq!(
+        folder
+            .raw("a.jpg")
+            .unwrap()
+            .at("variants.0.rating")
+            .as_integer(),
+        Some(4)
+    );
 }
 
 /// Undone after another app changed the same file, a rating is merged
@@ -129,8 +149,15 @@ fn undo_merges_with_another_apps_write() {
 fn thumbnails_read_stored_edits_without_opening() {
     let folder = Folder::new("thumbs", &["a.jpg", "b.jpg"]);
     let mut library = folder.library();
-    let (a, b) = (Item::photo(folder.photo("a.jpg")), Item::photo(folder.photo("b.jpg")));
-    assert_eq!(library.thumbnail_state(&a), None, "no sidecar: it develops unedited");
+    let (a, b) = (
+        Item::photo(folder.photo("a.jpg")),
+        Item::photo(folder.photo("b.jpg")),
+    );
+    assert_eq!(
+        library.thumbnail_state(&a),
+        None,
+        "no sidecar: it develops unedited"
+    );
     library.open(&a);
     let state = library.state().unwrap().clone();
     library.edit(with_contrast(&state, 0.25));
@@ -139,17 +166,26 @@ fn thumbnails_read_stored_edits_without_opening() {
     let before = folder.sidecar("a.jpg");
     let (stored, solved) = library.thumbnail_state(&a).unwrap();
     assert_eq!(stored.params.at("prep.contrast").as_f64(), Some(0.25));
-    assert_eq!(stored, with_contrast(&state, 0.25), "as opening it shows it");
+    assert_eq!(
+        stored,
+        with_contrast(&state, 0.25),
+        "as opening it shows it"
+    );
     assert!(!solved);
     assert_eq!(library.open_item(), Some(&b), "the open photograph stays");
     assert_eq!(folder.sidecar("a.jpg"), before, "nothing is written");
     // The unedited look ignores what follows the photograph before.
     let plain = library.unedited_state();
     let mut sized = plain.clone();
-    sized.params.set_at("io.photo_long_side_px", Json::from(1200i64));
+    sized
+        .params
+        .set_at("io.photo_long_side_px", Json::from(1200i64));
     let look = negs_library::thumbnail::unedited_look(&plain);
     assert_eq!(look, negs_library::thumbnail::unedited_look(&sized));
-    assert_ne!(look, negs_library::thumbnail::unedited_look(&with_contrast(&plain, 0.25)));
+    assert_ne!(
+        look,
+        negs_library::thumbnail::unedited_look(&with_contrast(&plain, 0.25))
+    );
     assert_eq!(look.len(), 32);
 }
 
@@ -168,8 +204,14 @@ fn the_open_photograph_saves_only_what_changed() {
     assert!(library.unsaved());
     library.save().unwrap();
     let raw = folder.raw("a.jpg").unwrap();
-    assert_eq!(raw.at("variants.0.edits.params.prep.contrast").as_f64(), Some(0.25));
-    assert_eq!(raw.at("variants.0.edits.film").as_str(), Some("kodak_gold_200"));
+    assert_eq!(
+        raw.at("variants.0.edits.params.prep.contrast").as_f64(),
+        Some(0.25)
+    );
+    assert_eq!(
+        raw.at("variants.0.edits.film").as_str(),
+        Some("kodak_gold_200")
+    );
     assert!(library.look(&a).is_some());
     let (changed, _) = library.refresh(false);
     assert!(changed.is_empty(), "its own write isn't another app's");
@@ -181,15 +223,36 @@ fn the_open_photograph_saves_only_what_changed() {
     library.edit(with_contrast(&state, 0.5));
     let b = Item::photo(folder.photo("b.jpg"));
     library.open(&b);
-    assert_eq!(library.previous_edits().unwrap().params.at("prep.contrast").as_f64(), Some(0.5));
+    assert_eq!(
+        library
+            .previous_edits()
+            .unwrap()
+            .params
+            .at("prep.contrast")
+            .as_f64(),
+        Some(0.5)
+    );
     library.paste_from_previous(std::slice::from_ref(&b));
-    assert_eq!(library.state().unwrap().params.at("prep.contrast").as_f64(), Some(0.5));
-    assert_eq!(folder.raw("b.jpg").unwrap().at("variants.0.edits.params.prep.contrast").as_f64(), Some(0.5));
+    assert_eq!(
+        library.state().unwrap().params.at("prep.contrast").as_f64(),
+        Some(0.5)
+    );
+    assert_eq!(
+        folder
+            .raw("b.jpg")
+            .unwrap()
+            .at("variants.0.edits.params.prep.contrast")
+            .as_f64(),
+        Some(0.5)
+    );
     assert_eq!(library.undo_name(), Some("Paste from Previous"));
     let outcome = library.undo().unwrap();
     assert!(outcome.open_changed);
     assert_eq!(folder.sidecar("b.jpg"), None);
-    assert_eq!(library.state().unwrap().params.at("prep.contrast").as_f64(), Some(0.0));
+    assert_eq!(
+        library.state().unwrap().params.at("prep.contrast").as_f64(),
+        Some(0.0)
+    );
 }
 
 #[test]
@@ -203,14 +266,33 @@ fn paste_takes_the_chosen_parts_and_reset_removes_them() {
     state.params.set_at("io.rotate_cw", Json::Number(1.0));
     library.edit(state);
     library.set_rating(std::slice::from_ref(&c), 3);
-    assert_eq!(library.copy_edits(&a, BTreeSet::from([EditGroup::FilmAndPaper])).note.unwrap().text, "Edits Copied");
+    assert_eq!(
+        library
+            .copy_edits(&a, BTreeSet::from([EditGroup::FilmAndPaper]))
+            .note
+            .unwrap()
+            .text,
+        "Edits Copied"
+    );
     let c_before = folder.sidecar("c.jpg");
     let outcome = library.paste_edits(&[b.clone(), c.clone()]);
     assert_eq!(outcome.note.unwrap().text, "Edits Pasted");
     let b_edits = folder.raw("b.jpg").unwrap().at("variants.0.edits").clone();
     assert_eq!(b_edits.get("film").as_str(), Some("kodak_portra_400"));
-    assert_eq!(b_edits.at("params.prep.contrast"), &Json::Null, "only the chosen part");
-    assert_eq!(folder.raw("c.jpg").unwrap().at("variants.0.rating").as_integer(), Some(3), "the rating stays");
+    assert_eq!(
+        b_edits.at("params.prep.contrast"),
+        &Json::Null,
+        "only the chosen part"
+    );
+    assert_eq!(
+        folder
+            .raw("c.jpg")
+            .unwrap()
+            .at("variants.0.rating")
+            .as_integer(),
+        Some(3),
+        "the rating stays"
+    );
     assert_eq!(library.undo_name(), Some("Paste Edits"));
     library.undo();
     assert_eq!(folder.sidecar("b.jpg"), None);
@@ -220,10 +302,17 @@ fn paste_takes_the_chosen_parts_and_reset_removes_them() {
     library.reset_edits(&[c.clone(), a.clone()]);
     assert!(!library.summary(&c).edited);
     assert_eq!(library.summary(&c).rating, 3);
-    assert_eq!(folder.raw("c.jpg").unwrap().at("variants.0.edits"), &Json::Null);
+    assert_eq!(
+        folder.raw("c.jpg").unwrap().at("variants.0.edits"),
+        &Json::Null
+    );
     assert!(!library.open_edited());
     assert_eq!(folder.sidecar("a.jpg"), None);
-    assert_eq!(library.state().unwrap().params.at("io.rotate_cw").as_f64(), Some(0.0), "rotation goes too");
+    assert_eq!(
+        library.state().unwrap().params.at("io.rotate_cw").as_f64(),
+        Some(0.0),
+        "rotation goes too"
+    );
 }
 
 /// Copied from a photograph without edits, a paste takes its edits away
@@ -248,8 +337,16 @@ fn pasting_from_an_unedited_photograph() {
     assert_eq!(folder.sidecar("b.jpg"), None, "its only edit was the film");
     assert!(!library.summary(&b).edited);
     let c_edits = folder.raw("c.jpg").unwrap().at("variants.0.edits").clone();
-    assert_eq!(c_edits.at("params.prep.contrast"), &Json::Null, "its Prep went");
-    assert_eq!(c_edits.at("params.io.rotate_cw").as_f64(), Some(1.0), "its rotation, not pasted, stays");
+    assert_eq!(
+        c_edits.at("params.prep.contrast"),
+        &Json::Null,
+        "its Prep went"
+    );
+    assert_eq!(
+        c_edits.at("params.io.rotate_cw").as_f64(),
+        Some(1.0),
+        "its rotation, not pasted, stays"
+    );
 }
 
 #[test]
@@ -257,8 +354,15 @@ fn duplicates_are_named_and_removed_as_on_the_mac() {
     let folder = Folder::new("duplicates", &["IMG_1.CR3", "IMG_1.JPG", "b.jpg"]);
     let mut library = folder.library();
     let raw = Item::photo(folder.photo("IMG_1.CR3"));
-    assert_eq!(library.items().len(), 2, "the camera JPEG goes with its RAW");
-    assert_eq!(library.companion(&raw.photo), Some(folder.photo("IMG_1.JPG").as_path()));
+    assert_eq!(
+        library.items().len(),
+        2,
+        "the camera JPEG goes with its RAW"
+    );
+    assert_eq!(
+        library.companion(&raw.photo),
+        Some(folder.photo("IMG_1.JPG").as_path())
+    );
     library.set_rating(std::slice::from_ref(&raw), 2);
     let made = library.duplicate(std::slice::from_ref(&raw)).select;
     assert_eq!(made.len(), 1);
@@ -285,12 +389,19 @@ fn duplicates_are_named_and_removed_as_on_the_mac() {
     // The photograph alone leaves its sidecar: its first duplicate takes its place.
     let plan = library.delete_plan(std::slice::from_ref(&raw));
     assert_eq!(plan.files.len(), 0);
-    assert_eq!(library.delete_question(&plan).message, "Remove “IMG_1.CR3”?");
+    assert_eq!(
+        library.delete_question(&plan).message,
+        "Remove “IMG_1.CR3”?"
+    );
     let outcome = library.delete(&plan);
     assert!(outcome.error.is_none());
     assert!(folder.photo("IMG_1.CR3").exists() && folder.photo("IMG_1.JPG").exists());
     assert_eq!(library.items().len(), 3);
-    assert_eq!(library.summary(&raw).rating, 5, "the duplicate's own rating");
+    assert_eq!(
+        library.summary(&raw).rating,
+        5,
+        "the duplicate's own rating"
+    );
     assert_eq!(library.name(&again[0]), "IMG_1.CR3 (2)");
     assert_eq!(library.undo_name(), Some("Remove Photograph"));
     library.undo();
@@ -303,10 +414,15 @@ fn duplicates_are_named_and_removed_as_on_the_mac() {
     assert_eq!(plan.following, 2);
     let question = plan.question(|i| library.name(i), false, "Trash");
     assert_eq!(question.message, "Move “IMG_1.CR3” to the Trash?");
-    assert!(question.information.contains("its camera JPEG") && question.information.contains("with its 2 duplicates"));
+    assert!(
+        question.information.contains("its camera JPEG")
+            && question.information.contains("with its 2 duplicates")
+    );
     library.delete(&plan);
     assert_eq!(library.items(), [Item::photo(folder.photo("b.jpg"))]);
-    assert!(!folder.photo("IMG_1.JPG").exists() && !sidecar_path(&folder.photo("IMG_1.CR3")).exists());
+    assert!(
+        !folder.photo("IMG_1.JPG").exists() && !sidecar_path(&folder.photo("IMG_1.CR3")).exists()
+    );
     library.undo();
     assert_eq!(folder.sidecar("IMG_1.CR3"), before);
     assert!(folder.photo("IMG_1.JPG").exists());
@@ -330,7 +446,10 @@ fn another_apps_edits_replace_saved_ones_only() {
     sidecar::write_raw(&folder.photo("a.jpg"), Some(&raw)).unwrap();
     let (_, outcome) = library.refresh(false);
     assert!(outcome.open_changed);
-    assert_eq!(library.state().unwrap().params.at("prep.contrast").as_f64(), Some(0.7));
+    assert_eq!(
+        library.state().unwrap().params.at("prep.contrast").as_f64(),
+        Some(0.7)
+    );
     // With edits of its own unsaved, the open photograph keeps them, and
     // they are merged with the file when saved.
     library.edit(with_contrast(library.state().unwrap(), 0.4));
@@ -340,7 +459,10 @@ fn another_apps_edits_replace_saved_ones_only() {
     assert!(!outcome.open_changed);
     library.save().unwrap();
     let raw = folder.raw("a.jpg").unwrap();
-    assert_eq!(raw.at("variants.0.edits.params.prep.contrast").as_f64(), Some(0.4));
+    assert_eq!(
+        raw.at("variants.0.edits.params.prep.contrast").as_f64(),
+        Some(0.4)
+    );
     assert_eq!(raw.at("variants.0.rating").as_integer(), Some(3));
 }
 
@@ -353,18 +475,33 @@ fn a_newer_or_unreadable_sidecar_is_never_written() {
     let mut library = folder.library();
     let a = Item::photo(folder.photo("a.jpg"));
     let b = Item::photo(folder.photo("b.jpg"));
-    assert!(library.summary(&a).problem.unwrap().contains("newer version of Negs"));
+    assert!(
+        library
+            .summary(&a)
+            .problem
+            .unwrap()
+            .contains("newer version of Negs")
+    );
     assert!(library.summary(&b).problem.is_some());
     let note = library.set_rating(&[a.clone(), b.clone()], 3).note.unwrap();
-    assert_eq!(note.detail.as_deref(), Some("Not saved: its .negs file can’t be changed"));
+    assert_eq!(
+        note.detail.as_deref(),
+        Some("Not saved: its .negs file can’t be changed")
+    );
     let opened = library.open(&a);
     assert!(opened.problem.is_some());
     library.edit(with_contrast(library.state().unwrap(), 0.5));
     library.save().unwrap();
     library.reset_edits(&[a.clone(), b]);
     library.duplicate(std::slice::from_ref(&a));
-    assert_eq!(std::fs::read(sidecar_path(&folder.photo("a.jpg"))).unwrap(), newer);
-    assert_eq!(std::fs::read(sidecar_path(&folder.photo("b.jpg"))).unwrap(), b"{ not json");
+    assert_eq!(
+        std::fs::read(sidecar_path(&folder.photo("a.jpg"))).unwrap(),
+        newer
+    );
+    assert_eq!(
+        std::fs::read(sidecar_path(&folder.photo("b.jpg"))).unwrap(),
+        b"{ not json"
+    );
 }
 
 #[test]
@@ -386,13 +523,23 @@ fn with_sidecars_off_nothing_is_written() {
     let mut library = folder.library();
     library.set_sidecars(false);
     let a = Item::photo(folder.photo("a.jpg"));
-    let note = library.set_rating(std::slice::from_ref(&a), 2).note.unwrap();
+    let note = library
+        .set_rating(std::slice::from_ref(&a), 2)
+        .note
+        .unwrap();
     assert!(note.detail.unwrap().contains("Settings"));
     assert_eq!(library.summary(&a).rating, 2, "kept for the session");
     library.open(&a);
     library.edit(with_contrast(library.state().unwrap(), 0.5));
     library.save().unwrap();
-    assert_eq!(library.duplicate(std::slice::from_ref(&a)).note.unwrap().text, "Not Duplicated");
+    assert_eq!(
+        library
+            .duplicate(std::slice::from_ref(&a))
+            .note
+            .unwrap()
+            .text,
+        "Not Duplicated"
+    );
     assert_eq!(folder.sidecar("a.jpg"), None);
 }
 
@@ -403,8 +550,15 @@ fn with_sidecars_off_nothing_is_written() {
 fn a_batch_reads_stored_edits_and_stores_the_match_it_solved() {
     let folder = Folder::new("batch", &["a.jpg", "b.jpg"]);
     let mut library = folder.library();
-    let (a, b) = (Item::photo(folder.photo("a.jpg")), Item::photo(folder.photo("b.jpg")));
-    assert_eq!(library.export_edits(&a), None, "no sidecar: it exports as a new photograph");
+    let (a, b) = (
+        Item::photo(folder.photo("a.jpg")),
+        Item::photo(folder.photo("b.jpg")),
+    );
+    assert_eq!(
+        library.export_edits(&a),
+        None,
+        "no sidecar: it exports as a new photograph"
+    );
     library.open(&a);
     let mut state = with_contrast(&library.state().unwrap().clone(), 0.25);
     state.brightness_match = Some(negs_library::BrightnessMatch::default());
@@ -417,14 +571,28 @@ fn a_batch_reads_stored_edits_and_stores_the_match_it_solved() {
     assert_eq!(Some(stored.look.as_str()), library.look(&a));
 
     let mut solved = stored.state.clone();
-    solved.brightness_match = Some(negs_library::BrightnessMatch { ev: Some(0.7), highlight_limited: false, solved: true });
-    assert!(!library.store_solved_match(&a, "another look", &solved), "edited since: not stored");
+    solved.brightness_match = Some(negs_library::BrightnessMatch {
+        ev: Some(0.7),
+        highlight_limited: false,
+        solved: true,
+    });
+    assert!(
+        !library.store_solved_match(&a, "another look", &solved),
+        "edited since: not stored"
+    );
     assert!(library.store_solved_match(&a, &stored.look, &solved));
     let again = library.export_edits(&a).unwrap();
     assert!(again.match_solved);
-    assert_eq!(again.state.brightness_match.as_ref().and_then(|m| m.ev), Some(0.7));
+    assert_eq!(
+        again.state.brightness_match.as_ref().and_then(|m| m.ev),
+        Some(0.7)
+    );
     assert_eq!(again.state.params.at("prep.contrast").as_f64(), Some(0.25));
-    assert_eq!(Some(again.look.as_str()), library.look(&a), "the library shows the new look");
+    assert_eq!(
+        Some(again.look.as_str()),
+        library.look(&a),
+        "the library shows the new look"
+    );
     // The open photograph's own state is saved, never this.
     library.open(&a);
     assert!(!library.store_solved_match(&a, &again.look, &solved));
@@ -451,9 +619,16 @@ fn a_batch_reports_unreadable_edits_and_an_absent_duplicate() {
     let a = Item::photo(folder.photo("a.jpg"));
     let path = negs_library::sidecar::sidecar_path(&folder.photo("a.jpg"));
     std::fs::write(&path, "not json").unwrap();
-    assert!(library.export_edits_checked(&a).is_err(), "an unreadable sidecar is not a new photograph");
+    assert!(
+        library.export_edits_checked(&a).is_err(),
+        "an unreadable sidecar is not a new photograph"
+    );
     assert_eq!(library.export_edits(&a), None);
-    std::fs::write(&path, r#"{"negs":1,"defaultsVersion":1,"variants":[{"id":"v1","rating":0}]}"#).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"negs":1,"defaultsVersion":1,"variants":[{"id":"v1","rating":0}]}"#,
+    )
+    .unwrap();
     let gone = Item::duplicate(folder.photo("a.jpg"), "v2");
     let reason = library.export_edits_checked(&gone).unwrap_err();
     assert!(reason.contains("no longer has the duplicate"), "{reason}");
@@ -469,16 +644,42 @@ fn a_failed_reset_stays_pending_and_the_retry_writes_it() {
     library.open(&a);
     library.edit(with_contrast(library.state().unwrap(), 0.4));
     library.save().unwrap();
-    assert!(folder.raw("a.jpg").unwrap().at("variants.0.edits.params.prep.contrast").as_f64().is_some());
-    std::fs::set_permissions(folder.photo("a.jpg"), std::fs::Permissions::from_mode(0o444)).unwrap();
-    std::fs::set_permissions(sidecar_path(&folder.photo("a.jpg")), std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(
+        folder
+            .raw("a.jpg")
+            .unwrap()
+            .at("variants.0.edits.params.prep.contrast")
+            .as_f64()
+            .is_some()
+    );
+    std::fs::set_permissions(
+        folder.photo("a.jpg"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        sidecar_path(&folder.photo("a.jpg")),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
     std::fs::set_permissions(folder.photos(), std::fs::Permissions::from_mode(0o555)).unwrap();
     let outcome = library.reset_edits(std::slice::from_ref(&a));
-    assert!(outcome.error.is_some(), "the reset reports the failed write: {outcome:?}");
+    assert!(
+        outcome.error.is_some(),
+        "the reset reports the failed write: {outcome:?}"
+    );
     assert!(library.open_edited(), "the reset is still pending");
     std::fs::set_permissions(folder.photos(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::set_permissions(folder.photo("a.jpg"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    std::fs::set_permissions(sidecar_path(&folder.photo("a.jpg")), std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(
+        folder.photo("a.jpg"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        sidecar_path(&folder.photo("a.jpg")),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
     library.save().unwrap();
     assert!(!library.open_edited(), "the retry wrote the reset");
     assert_eq!(folder.sidecar("a.jpg"), None, "the reset removed the edits");

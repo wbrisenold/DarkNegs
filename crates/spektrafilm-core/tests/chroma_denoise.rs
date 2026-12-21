@@ -4,7 +4,10 @@
 
 use spektrafilm_core::{params::RuntimeParams, pipeline::Pipeline, profile};
 use spektrafilm_gpu::{cpu_backend::CpuBackend, wgpu_backend::WgpuBackend};
-use spektrafilm_math::{image::ImageBuf, precision::{from_f64, to_f64, Scalar}};
+use spektrafilm_math::{
+    image::ImageBuf,
+    precision::{Scalar, from_f64, to_f64},
+};
 use std::path::Path;
 
 fn pipeline(params: RuntimeParams) -> Pipeline {
@@ -24,13 +27,19 @@ fn image() -> ImageBuf {
     let (w, h) = (160u32, 96u32);
     let mut seed = 11u64;
     let mut noise = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((seed >> 40) as f64 / (1u64 << 24) as f64) - 0.5
     };
     let data = (0..w * h)
         .flat_map(|i| {
             let (x, y) = (i % w, i / w);
-            let base = if x > 100 && y > 30 { [0.05, 0.08, 0.3] } else { [0.25, 0.18, 0.12] };
+            let base = if x > 100 && y > 30 {
+                [0.05, 0.08, 0.3]
+            } else {
+                [0.25, 0.18, 0.12]
+            };
             base.map(|v| v * (0.6 * noise()).exp2())
         })
         .map(from_f64)
@@ -83,7 +92,10 @@ fn removes_the_colour_and_keeps_the_luminance() {
         p0.scanner.unsharp_mask = [0.0, 0.0];
         let mut p1 = params(100.0, scan_film);
         p1.scanner.unsharp_mask = [0.0, 0.0];
-        let (a, b) = (pipeline(p0).process(image(), &CpuBackend), pipeline(p1).process(image(), &CpuBackend));
+        let (a, b) = (
+            pipeline(p0).process(image(), &CpuBackend),
+            pipeline(p1).process(image(), &CpuBackend),
+        );
         let worst = a
             .data
             .as_chunks::<3>()
@@ -92,17 +104,26 @@ fn removes_the_colour_and_keeps_the_luminance() {
             .zip(b.data.as_chunks::<3>().0)
             .map(|(a, b)| (luminance(a) - luminance(b)).abs() / luminance(a).max(1e-3))
             .fold(0.0, f64::max);
-        assert!(worst < 1e-4, "scan_film {scan_film}: luminance moved by {worst}");
+        assert!(
+            worst < 1e-4,
+            "scan_film {scan_film}: luminance moved by {worst}"
+        );
         let (s0, s1) = (chroma_spread(&off), chroma_spread(&on));
         eprintln!("scan_film {scan_film}: chroma spread {s0:.4} → {s1:.4}");
-        assert!(s1 < 0.3 * s0, "scan_film {scan_film}: chroma spread {s0} → {s1}");
+        assert!(
+            s1 < 0.3 * s0,
+            "scan_film {scan_film}: chroma spread {s0} → {s1}"
+        );
     }
 }
 
 #[test]
 fn the_gpu_chain_matches_the_cpu() {
     let Some(gpu) = WgpuBackend::new() else {
-        assert!(std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_none(), "no GPU adapter, and SPEKTRAFILM_REQUIRE_GPU is set");
+        assert!(
+            std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_none(),
+            "no GPU adapter, and SPEKTRAFILM_REQUIRE_GPU is set"
+        );
         eprintln!("no GPU adapter available; skipping");
         return;
     };
@@ -112,9 +133,21 @@ fn the_gpu_chain_matches_the_cpu() {
         let (gpu_out, used) = pipe.process_with_backend(image(), &gpu);
         assert!(used.starts_with("wgpu"), "rendered on {used}");
         let off = pipeline(params(0.0, scan_film)).process(image(), &CpuBackend);
-        let effect = cpu.data.iter().zip(&off.data).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).fold(0.0, f64::max);
-        let max = cpu.data.iter().zip(&gpu_out.data).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).fold(0.0, f64::max);
-        eprintln!("amount {amount} scan_film {scan_film}: effect {effect:.3e}, max |gpu - cpu| {max:.3e}");
+        let effect = cpu
+            .data
+            .iter()
+            .zip(&off.data)
+            .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
+            .fold(0.0, f64::max);
+        let max = cpu
+            .data
+            .iter()
+            .zip(&gpu_out.data)
+            .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
+            .fold(0.0, f64::max);
+        eprintln!(
+            "amount {amount} scan_film {scan_film}: effect {effect:.3e}, max |gpu - cpu| {max:.3e}"
+        );
         assert!(effect > 1e-2, "the filter did nothing");
         assert!(max < 1e-4, "GPU differs from CPU by {max}");
     }
@@ -140,7 +173,10 @@ fn measure_grain() {
         .collect();
     let image = ImageBuf::from_data(w, h, data);
     let lcc = |px: &[f32]| {
-        let f: Vec<f32> = px.iter().map(|v| (v.max(0.0) + chroma_denoise::LOG_OFFSET).log2()).collect();
+        let f: Vec<f32> = px
+            .iter()
+            .map(|v| (v.max(0.0) + chroma_denoise::LOG_OFFSET).log2())
+            .collect();
         let l = 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
         [l, f[0] - l, f[2] - l]
     };
@@ -153,8 +189,13 @@ fn measure_grain() {
                 for y in by..by + k {
                     for x in bx..bx + k {
                         let i = ((y * w + x) * 3) as usize;
-                        let v = lcc(&img.data[i..i + 3].iter().map(|v| to_f64(*v) as f32).collect::<Vec<_>>());
-                        for (c, s) in s.iter_mut().enumerate() { *s += f64::from(v[c]) / f64::from(k * k); }
+                        let v = lcc(&img.data[i..i + 3]
+                            .iter()
+                            .map(|v| to_f64(*v) as f32)
+                            .collect::<Vec<_>>());
+                        for (c, s) in s.iter_mut().enumerate() {
+                            *s += f64::from(v[c]) / f64::from(k * k);
+                        }
                     }
                 }
                 vals.push(s);
@@ -165,7 +206,10 @@ fn measure_grain() {
             (vals.iter().map(|v| (v[c] - m).powi(2)).sum::<f64>() / vals.len() as f64).sqrt()
         })
     };
-    for (film, name) in [("kodak_portra_400", "portra400"), ("kodak_ultramax_400", "ultramax400")] {
+    for (film, name) in [
+        ("kodak_portra_400", "portra400"),
+        ("kodak_ultramax_400", "ultramax400"),
+    ] {
         for (label, long_mm) in [("35mm", 36.0), ("half", 24.0)] {
             let pix_um = long_mm * 1000.0 / 6000.0;
             let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -190,11 +234,16 @@ fn measure_grain() {
                     s1[0], s2[0], s3[0], s1[1], s2[1], s1[2]
                 );
                 for radius in [20.0f32, 30.0, 40.0, 50.0] {
-                    let cp = ChromaDenoiseParams::new(100.0, radius / pix_um, [0.2126, 0.7152, 0.0722]).unwrap();
+                    let cp =
+                        ChromaDenoiseParams::new(100.0, radius / pix_um, [0.2126, 0.7152, 0.0722])
+                            .unwrap();
                     let mut f = out.clone();
                     chroma_denoise::apply(&mut f, &cp);
                     let s = stats(&f, band, 1);
-                    line += &format!(" | {radius} µm: {:.0}% left", 100.0 * (s[1] + s[2]) / (s1[1] + s1[2]));
+                    line += &format!(
+                        " | {radius} µm: {:.0}% left",
+                        100.0 * (s[1] + s[2]) / (s1[1] + s1[2])
+                    );
                 }
                 eprintln!("{line}");
             }

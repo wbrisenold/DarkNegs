@@ -1524,7 +1524,10 @@ pub fn hanatos2025_rgb_to_raw_with_matrix(
     let channels = tc_lut.channels;
     assert_eq!(channels, 3);
     assert_eq!(tc_lut.data.len(), size * size * channels);
-    assert_eq!(image.data.len(), image.width as usize * image.height as usize * 3);
+    assert_eq!(
+        image.data.len(),
+        image.width as usize * image.height as usize * 3
+    );
 
     let white = matrix_white(rgb_to_adapted_xyz);
     let mut output = ImageBuf::new(image.width, image.height);
@@ -1597,7 +1600,10 @@ pub fn hanatos2025_rgb_to_raw_prepared(
     let channels = tc_lut.channels;
     assert_eq!(channels, 3);
     assert_eq!(tc_lut.data.len(), size * size * channels);
-    assert_eq!(image.data.len(), image.width as usize * image.height as usize * 3);
+    assert_eq!(
+        image.data.len(),
+        image.width as usize * image.height as usize * 3
+    );
 
     let white = colorspace::mat3_vec_f64(adapt, matrix_white(rgb_to_xyz));
     let mut output = ImageBuf::new(image.width, image.height);

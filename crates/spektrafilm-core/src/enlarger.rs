@@ -508,7 +508,8 @@ fn dichroic_filters_f64() -> [[f64; 3]; N_WAVELENGTHS] {
 
     let mut filters = [[0.0f64; 3]; N_WAVELENGTHS];
     for (i, filter) in filters.iter_mut().enumerate() {
-        let wl = f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
+        let wl =
+            f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
         filter[2] = erf((wl - edges[0]) / transitions[0]) / 2.0 + 0.5;
         if wl <= 550.0 {
             filter[1] = -erf((wl - edges[1]) / transitions[1]) / 2.0 + 0.5;

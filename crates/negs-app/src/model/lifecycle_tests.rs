@@ -11,7 +11,12 @@ const GOLD: &str = "kodak_gold_200";
 const PORTRA: &str = "kodak_portra_400";
 
 fn settled(revision: u64, generation: u64) -> RenderRequest {
-    RenderRequest { kind: FrameKind::Settled, revision, generation, interactive_scale: None }
+    RenderRequest {
+        kind: FrameKind::Settled,
+        revision,
+        generation,
+        interactive_scale: None,
+    }
 }
 
 /// The other film of the pair.
@@ -256,9 +261,13 @@ lifecycle_test! {
 /// Asks the harness's helper directly and waits for the answer.
 fn ask(h: &Harness, command: serde_json::Value) -> serde_json::Value {
     let (sender, receiver) = std::sync::mpsc::channel();
-    h.app.model.engine.as_ref().unwrap().request(command, std::time::Duration::from_secs(600), move |result| {
-        let _ = sender.send(result);
-    });
+    h.app.model.engine.as_ref().unwrap().request(
+        command,
+        std::time::Duration::from_secs(600),
+        move |result| {
+            let _ = sender.send(result);
+        },
+    );
     receiver.recv().unwrap().unwrap().1
 }
 
@@ -388,7 +397,9 @@ fn until_solving(h: &mut Harness) {
 
 /// Waits until the current edit's frame is held, and returns it.
 fn until_held(h: &mut Harness) -> FrameTag {
-    h.run_until("the held frame", |m| m.held_frame().is_some_and(|f| f.revision == m.revision));
+    h.run_until("the held frame", |m| {
+        m.held_frame().is_some_and(|f| f.revision == m.revision)
+    });
     h.model().held_frame().unwrap()
 }
 
@@ -715,12 +726,25 @@ lifecycle_test! {
 
 /// The Fast exporter's file for `state` of the open photograph, made apart
 /// from the preview, as `check_native_macos.py` checks a saved preview.
-fn fast_render(h: &Harness, state: &crate::state::EditState, destination: &std::path::Path, save: super::SaveSettings) -> Vec<u8> {
+fn fast_render(
+    h: &Harness,
+    state: &crate::state::EditState,
+    destination: &std::path::Path,
+    save: super::SaveSettings,
+) -> Vec<u8> {
     let m = &h.app.model;
     let paths = m.paths.clone().unwrap();
     let mut params = state.params.clone();
-    crate::json::set(&mut params, "settings.serial_grain", serde_json::Value::Bool(m.prefs.low_memory_export));
-    crate::json::set(&mut params, "settings.use_fast_stats", serde_json::Value::Bool(m.prefs.fast_grain));
+    crate::json::set(
+        &mut params,
+        "settings.serial_grain",
+        serde_json::Value::Bool(m.prefs.low_memory_export),
+    );
+    crate::json::set(
+        &mut params,
+        "settings.use_fast_stats",
+        serde_json::Value::Bool(m.prefs.fast_grain),
+    );
     let photo = m.photo_size();
     let request = crate::engine::ExportRequest {
         executable: paths.fast_exporter.clone().expect("the Fast exporter is built"),
@@ -869,7 +893,6 @@ lifecycle_test! {
     }
 }
 
-
 /// Matched far from Gold 200 on the test photograph (−0.07 against −0.46 EV).
 const PHOENIX: &str = "harman_phoenix_200";
 
@@ -887,7 +910,9 @@ enum Blocker {
 /// until the blocker lets go: then the solve runs, only the matched frame
 /// shows and the Save writes it.
 fn a_stale_solve_waits_for(blocker: Blocker) {
-    let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+    let Some(mut h) = Harness::start(harness::prefs(true)) else {
+        return;
+    };
     let photo = h.photo.clone();
     open_matched(&mut h, &photo);
     let (gold_ev, previous) = (matched_ev(h.model()), h.model().shown_frame.unwrap());
@@ -903,7 +928,11 @@ fn a_stale_solve_waits_for(blocker: Blocker) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let saved = dir.join("saved.tif");
-    let save = super::SaveSettings { bit_depth: 16, color_space: 0, jpeg_quality: 95 };
+    let save = super::SaveSettings {
+        bit_depth: 16,
+        color_space: 0,
+        jpeg_quality: 95,
+    };
     h.edit(|m| m.save_preview(saved.clone(), super::ExportSize::FULL, save));
     match blocker {
         Blocker::Slider => h.edit(|m| m.begin_interaction()),
@@ -963,11 +992,21 @@ lifecycle_test! {
 const SCALE: f64 = 0.25;
 
 fn quick(revision: u64, generation: u64) -> RenderRequest {
-    RenderRequest { kind: FrameKind::Quick, revision, generation, interactive_scale: Some(SCALE) }
+    RenderRequest {
+        kind: FrameKind::Quick,
+        revision,
+        generation,
+        interactive_scale: Some(SCALE),
+    }
 }
 
 fn drag(revision: u64, generation: u64) -> RenderRequest {
-    RenderRequest { kind: FrameKind::Drag, revision, generation, interactive_scale: Some(SCALE) }
+    RenderRequest {
+        kind: FrameKind::Drag,
+        revision,
+        generation,
+        interactive_scale: Some(SCALE),
+    }
 }
 
 /// Every frame presented since the logs were cleared, as (revision, kind).
@@ -994,7 +1033,10 @@ fn open_quick(h: &mut Harness, matched: bool) {
 
 /// Waits until the current edit's quick frame is shown, and returns it.
 fn until_quick(h: &mut Harness) -> FrameTag {
-    h.run_until("the quick frame", |m| m.shown_frame.is_some_and(|f| f.kind == FrameKind::Quick && f.revision == m.revision));
+    h.run_until("the quick frame", |m| {
+        m.shown_frame
+            .is_some_and(|f| f.kind == FrameKind::Quick && f.revision == m.revision)
+    });
     h.model().shown_frame.unwrap()
 }
 
@@ -1447,9 +1489,20 @@ fn export_target(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 }
 
 fn export_now(h: &mut Harness, file: &std::path::Path) {
-    let save = super::SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: 95 };
+    let save = super::SaveSettings {
+        bit_depth: 8,
+        color_space: 0,
+        jpeg_quality: 95,
+    };
     let file = file.to_path_buf();
-    h.edit(|m| m.export(file, crate::engine::ExportEngine::Fast, super::ExportSize::FULL, save));
+    h.edit(|m| {
+        m.export(
+            file,
+            crate::engine::ExportEngine::Fast,
+            super::ExportSize::FULL,
+            save,
+        )
+    });
 }
 
 lifecycle_test! {
@@ -1534,7 +1587,9 @@ lifecycle_test! {
 /// and the helper answers one at a time, so a command between the two
 /// renders in the log went out after the quick reply.
 fn nothing_else_runs_between_the_quick_and_settled_frames(matched: bool) {
-    let Some(mut h) = Harness::start(harness::prefs(matched)) else { return };
+    let Some(mut h) = Harness::start(harness::prefs(matched)) else {
+        return;
+    };
     open_quick(&mut h, matched);
     h.edit(|m| m.set_previews(true));
     h.edit(|m| m.open_tray(false));
@@ -2872,15 +2927,15 @@ lifecycle_test! {
     }
 }
 
-// MARK: Open in Lightroom
+// MARK: Open in target application
 
 lifecycle_test! {
-    /// Ticket 48: with Lightroom installed, the grid's selection develops
+    /// Ticket 48: with target application installed, the grid's selection develops
     /// to full-size 16-bit TIFFs named `a-Negs.tif` in the cloud folder,
-    /// and they're handed to Lightroom in one launch (here recorded, not
+    /// and they're handed to target application in one launch (here recorded, not
     /// launched); the words say so, then go. Nothing is offered without it.
     fn open_in_lightroom_sends_16_bit_tiffs_in_one_hand_over() {
-        use crate::lightroom::{Apps, Kind};
+        use crate::handoff::{Apps, Kind};
         let Some(mut h) = Harness::start(harness::prefs(false)) else { return };
         let dir = std::env::temp_dir().join(format!("negs-harness-lightroom-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2902,18 +2957,18 @@ lifecycle_test! {
             let shown = m.shown_items();
             m.shelf.selection.select_all(&shown);
         });
-        h.model().lightroom.apps = Apps::default();
+        h.model().handoff.apps = Apps::default();
         assert!(h.model().lightroom_kinds().is_empty() && !h.model().can_open_in_lightroom(Kind::Cloud));
         let fake = dir.join("Lightroom.exe");
-        h.model().lightroom.apps = Apps { cloud: Some(fake.clone()), classic: None };
+        h.model().handoff.apps = Apps { cloud: Some(fake.clone()), classic: None };
         assert_eq!(h.model().lightroom_kinds(), [Kind::Cloud]);
         assert!(h.model().can_open_in_lightroom(Kind::Cloud) && !h.model().can_open_in_lightroom(Kind::Classic));
         h.edit(|m| m.open_in_lightroom(Kind::Cloud));
         assert_eq!(h.model().batch.as_ref().expect("started").progress_words(), "Sending 1 of 2 photographs to Lightroom");
-        h.run_until("the hand-over", |m| m.lightroom.words.as_deref().is_some_and(|w| w.starts_with("Sent")));
+        h.run_until("the hand-over", |m| m.handoff.words.as_deref().is_some_and(|w| w.starts_with("Sent")));
         h.idle();
         assert_eq!(h.model().status, "Sent 2 photographs to Lightroom");
-        let handed: Vec<_> = super::lightroom::HANDED.lock().unwrap().iter().filter(|(app, _)| *app == fake).map(|(_, f)| f.clone()).collect();
+        let handed: Vec<_> = super::handoff::HANDED.lock().unwrap().iter().filter(|(app, _)| *app == fake).map(|(_, f)| f.clone()).collect();
         assert_eq!(handed, [vec![folder.join("lra-Negs.tif"), folder.join("lrb-Negs.tif")]], "one hand-over with both");
         for file in &handed[0] {
             let image = image::open(file).unwrap();
@@ -2921,7 +2976,7 @@ lifecycle_test! {
             assert_eq!((image.width(), image.height()), (300, 200));
         }
         h.fire_timers(std::time::Duration::from_secs(5));
-        assert!(h.model().lightroom.words.is_none(), "the words go after a moment");
+        assert!(h.model().handoff.words.is_none(), "the words go after a moment");
         assert!(h.errors.is_empty(), "{:?}", h.errors);
         drop(h);
         for file in &handed[0] {

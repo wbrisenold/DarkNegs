@@ -22,8 +22,12 @@ fn flashraw_selection_reaches_decode_raw() {
         spektrafilm_io::RawDecoderPreference::FlashRaw
     );
 
-    let decoded = decode_raw(&sample(), RawDecodeOptions::default(), params.io.raw_decoder)
-        .expect("native FlashRaw decode");
+    let decoded = decode_raw(
+        &sample(),
+        RawDecodeOptions::default(),
+        params.io.raw_decoder,
+    )
+    .expect("native FlashRaw decode");
     assert_eq!(decoded.decoder, "flashraw");
     assert!(decoded.image.width > 0 && decoded.image.height > 0);
     assert!(decoded.image.data.iter().all(|v| v.is_finite()));

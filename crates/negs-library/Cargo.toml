@@ -9,6 +9,7 @@ description = "The Negs library without a UI: .negs sidecars, ratings, flags, pe
 # SHA-256 (for thumbnail looks). DuckDB stores the catalog.
 [dependencies]
 duckdb = { version = "=1.10506.1", default-features = false, features = ["bundled"] }
+rand.workspace = true
 
 [lints]
 workspace = true

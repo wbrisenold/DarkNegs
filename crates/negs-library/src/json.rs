@@ -10,7 +10,10 @@ use std::fmt::Write as _;
 /// A JSON value. Objects keep their keys sorted, which is the order every
 /// file is written in.
 #[derive(Clone, Debug, PartialEq, Default)]
-#[expect(clippy::exhaustive_enums, reason = "closed JSON value set matched exhaustively in app")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed JSON value set matched exhaustively in app"
+)]
 pub enum Json {
     /// `null`.
     #[default]
@@ -64,39 +67,69 @@ impl Json {
 
     /// The object map, when this is an object.
     pub fn as_object(&self) -> Option<&BTreeMap<String, Json>> {
-        if let Json::Object(o) = self { Some(o) } else { None }
+        if let Json::Object(o) = self {
+            Some(o)
+        } else {
+            None
+        }
     }
 
     /// The mutable object map, when this is an object.
     pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Json>> {
-        if let Json::Object(o) = self { Some(o) } else { None }
+        if let Json::Object(o) = self {
+            Some(o)
+        } else {
+            None
+        }
     }
 
     /// The array items, when this is an array.
     pub fn as_array(&self) -> Option<&Vec<Json>> {
-        if let Json::Array(a) = self { Some(a) } else { None }
+        if let Json::Array(a) = self {
+            Some(a)
+        } else {
+            None
+        }
     }
 
     /// The text, when this is a string.
     pub fn as_str(&self) -> Option<&str> {
-        if let Json::String(s) = self { Some(s) } else { None }
+        if let Json::String(s) = self {
+            Some(s)
+        } else {
+            None
+        }
     }
 
     /// The number, when this is a number.
     pub fn as_f64(&self) -> Option<f64> {
-        if let Json::Number(n) = self { Some(*n) } else { None }
+        if let Json::Number(n) = self {
+            Some(*n)
+        } else {
+            None
+        }
     }
 
     /// The boolean, when this is a boolean.
     pub fn as_bool(&self) -> Option<bool> {
-        if let Json::Bool(b) = self { Some(*b) } else { None }
+        if let Json::Bool(b) = self {
+            Some(*b)
+        } else {
+            None
+        }
     }
 
     /// A whole number below 10^15, as `JSONValue.integer`.
-    #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "guard checks whole number below 10^15")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::as_conversions,
+        reason = "guard checks whole number below 10^15"
+    )]
     pub fn as_integer(&self) -> Option<i64> {
         match self {
-            Json::Number(v) if v.round().to_bits() == v.to_bits() && v.abs() < 1e15 => Some(*v as i64),
+            Json::Number(v) if v.round().to_bits() == v.to_bits() && v.abs() < 1e15 => {
+                Some(*v as i64)
+            }
             _ => None,
         }
     }
@@ -144,7 +177,10 @@ impl Json {
             return;
         };
         match self {
-            Json::Object(o) => o.entry(key.to_string()).or_insert_with(Json::object).set_keys(rest, new),
+            Json::Object(o) => o
+                .entry(key.to_string())
+                .or_insert_with(Json::object)
+                .set_keys(rest, new),
             Json::Array(a) => {
                 if let Some(child) = key.parse::<usize>().ok().and_then(|i| a.get_mut(i)) {
                     child.set_keys(rest, new);
@@ -192,26 +228,43 @@ impl Json {
                     }
                 }
             }
-            return if changed.is_empty() { None } else { Some(Json::Object(changed)) };
+            return if changed.is_empty() {
+                None
+            } else {
+                Some(Json::Object(changed))
+            };
         }
-        if self == base { None } else { Some(self.clone()) }
+        if self == base {
+            None
+        } else {
+            Some(self.clone())
+        }
     }
 
     /// The parts of `self`, a stored change, under keys none of `known` has
     /// at that place: what a newer version stored, to be written back
     /// unchanged (`JSONValue.unknown(to:)`).
     pub fn unknown_to(&self, known: &[&Json]) -> Option<Json> {
-        let Json::Object(values) = self else { return None };
+        let Json::Object(values) = self else {
+            return None;
+        };
         let mut kept = BTreeMap::new();
         for (key, value) in values {
-            let children: Vec<&Json> = known.iter().filter_map(|node| node.as_object().and_then(|o| o.get(key))).collect();
+            let children: Vec<&Json> = known
+                .iter()
+                .filter_map(|node| node.as_object().and_then(|o| o.get(key)))
+                .collect();
             if children.is_empty() {
                 kept.insert(key.clone(), value.clone());
             } else if let Some(deeper) = value.unknown_to(&children) {
                 kept.insert(key.clone(), deeper);
             }
         }
-        if kept.is_empty() { None } else { Some(Json::Object(kept)) }
+        if kept.is_empty() {
+            None
+        } else {
+            Some(Json::Object(kept))
+        }
     }
 
     /// Keeps the engine's current defaults (`self`) and restores the saved
@@ -231,19 +284,32 @@ impl Json {
             (Json::Object(defaults), Json::Object(values)) => {
                 let mut result = defaults.clone();
                 for (key, value) in values {
-                    let Some(fallback) = defaults.get(key) else { continue };
-                    let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                    let Some(fallback) = defaults.get(key) else {
+                        continue;
+                    };
+                    let child = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
                     result.insert(key.clone(), fallback.restoring_at(value, nullable, &child));
                 }
                 Json::Object(result)
             }
             (Json::Array(defaults), Json::Array(values)) if defaults.len() == values.len() => {
                 let child = format!("{path}[*]");
-                Json::Array(defaults.iter().zip(values).map(|(d, v)| d.restoring_at(v, nullable, &child)).collect())
+                Json::Array(
+                    defaults
+                        .iter()
+                        .zip(values)
+                        .map(|(d, v)| d.restoring_at(v, nullable, &child))
+                        .collect(),
+                )
             }
-            (Json::Number(_), Json::Number(_)) | (Json::Bool(_), Json::Bool(_)) | (Json::String(_), Json::String(_)) | (Json::Null, _) => {
-                saved.clone()
-            }
+            (Json::Number(_), Json::Number(_))
+            | (Json::Bool(_), Json::Bool(_))
+            | (Json::String(_), Json::String(_))
+            | (Json::Null, _) => saved.clone(),
             _ => self.clone(),
         }
     }
@@ -259,8 +325,14 @@ impl Json {
     /// Returns `ParseError` for invalid UTF-8, syntax errors or an out-of-range
     /// number.
     pub fn parse(bytes: &[u8]) -> Result<Json, ParseError> {
-        let text = std::str::from_utf8(bytes).map_err(|e| ParseError { offset: e.valid_up_to(), reason: "invalid UTF-8" })?;
-        let mut parser = Parser { s: text.as_bytes(), i: 0 };
+        let text = std::str::from_utf8(bytes).map_err(|e| ParseError {
+            offset: e.valid_up_to(),
+            reason: "invalid UTF-8",
+        })?;
+        let mut parser = Parser {
+            s: text.as_bytes(),
+            i: 0,
+        };
         if text.starts_with('\u{FEFF}') {
             parser.i = 3;
         }
@@ -362,7 +434,10 @@ impl Json {
         }
     }
 
-    #[expect(clippy::fn_params_excessive_bools, reason = "private writer flag mirrors encoder option")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "private writer flag mirrors encoder option"
+    )]
     fn write_scalar(&self, out: &mut String, escape_slashes: bool) {
         match self {
             Json::Null => out.push_str("null"),
@@ -381,7 +456,11 @@ impl From<f64> for Json {
     }
 }
 impl From<i64> for Json {
-    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "JSON numbers are doubles, as JSONValue")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::as_conversions,
+        reason = "JSON numbers are doubles, as JSONValue"
+    )]
     fn from(v: i64) -> Json {
         Json::Number(v as f64)
     }
@@ -417,7 +496,10 @@ fn indent(out: &mut String, depth: usize) {
     }
 }
 
-#[expect(clippy::fn_params_excessive_bools, reason = "private writer flag mirrors encoder option")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "private writer flag mirrors encoder option"
+)]
 fn write_string(out: &mut String, s: &str, escape_slashes: bool) {
     out.push('"');
     for c in s.chars() {
@@ -461,7 +543,14 @@ fn shortest_digits(v: f64) -> (String, i32) {
             && exact[..n] == below
             && exact.as_bytes()[n] == b'5'
             && exact[n + 1..].bytes().all(|b| b == b'0');
-        if tie && format!("{below}e{}", exponent - i32::try_from(n).unwrap_or(i32::MAX) + 1).parse::<f64>() == Ok(v.abs()) {
+        if tie
+            && format!(
+                "{below}e{}",
+                exponent - i32::try_from(n).unwrap_or(i32::MAX) + 1
+            )
+            .parse::<f64>()
+                == Ok(v.abs())
+        {
             return (below, exponent);
         }
     }
@@ -485,7 +574,11 @@ pub fn swift_double_description(v: f64) -> String {
     let (digits, exponent) = shortest_digits(v);
     if exponent < -4 || v.abs() > 9_007_199_254_740_992.0 {
         let (first, rest) = digits.split_at(1);
-        let fraction = if rest.is_empty() { String::new() } else { format!(".{rest}") };
+        let fraction = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
         let esign = if exponent < 0 { '-' } else { '+' };
         return format!("{sign}{first}{fraction}e{esign}{:02}", exponent.abs());
     }
@@ -518,7 +611,10 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn error(&self, reason: &'static str) -> ParseError {
-        ParseError { offset: self.i, reason }
+        ParseError {
+            offset: self.i,
+            reason,
+        }
     }
 
     fn ws(&mut self) {
@@ -629,7 +725,10 @@ impl Parser<'_> {
     }
 
     fn hex4(&mut self) -> Result<u32, ParseError> {
-        let digits = self.s.get(self.i..self.i + 4).ok_or_else(|| self.error("short \\u escape"))?;
+        let digits = self
+            .s
+            .get(self.i..self.i + 4)
+            .ok_or_else(|| self.error("short \\u escape"))?;
         let text = std::str::from_utf8(digits).map_err(|_| self.error("bad \\u escape"))?;
         let value = u32::from_str_radix(text, 16).map_err(|_| self.error("bad \\u escape"))?;
         self.i += 4;
@@ -657,7 +756,9 @@ impl Parser<'_> {
                 }
                 Some(b'\\') => {
                     self.i += 1;
-                    let escape = self.peek().ok_or_else(|| self.error("unterminated string"))?;
+                    let escape = self
+                        .peek()
+                        .ok_or_else(|| self.error("unterminated string"))?;
                     self.i += 1;
                     match escape {
                         b'"' => out.push('"'),
@@ -685,7 +786,9 @@ impl Parser<'_> {
                             } else {
                                 first
                             };
-                            out.push(char::from_u32(code).ok_or_else(|| self.error("bad \\u escape"))?);
+                            out.push(
+                                char::from_u32(code).ok_or_else(|| self.error("bad \\u escape"))?,
+                            );
                         }
                         _ => return Err(self.error("bad escape")),
                     }
@@ -733,9 +836,14 @@ impl Parser<'_> {
         }
         let text = std::str::from_utf8(&self.s[start..self.i]).expect("ASCII");
         let value: f64 = text.parse().map_err(|_| self.error("bad number"))?;
-        let nonzero = self.s[start..mantissa_end].iter().any(|b| matches!(b, b'1'..=b'9'));
+        let nonzero = self.s[start..mantissa_end]
+            .iter()
+            .any(|b| matches!(b, b'1'..=b'9'));
         if value.is_infinite() || (value == 0.0 && nonzero) {
-            return Err(ParseError { offset: start, reason: "number out of range" });
+            return Err(ParseError {
+                offset: start,
+                reason: "number out of range",
+            });
         }
         Ok(Json::Number(value))
     }
@@ -780,21 +888,61 @@ mod tests {
 
     #[test]
     fn writes_as_json_encoder() {
-        let value = Json::parse(br#"{"b": [], "a": {"z": {}, "y": [1, "x/y"]}, "c": "q\"\\\n\u0001\u007f"}"#).unwrap();
+        let value = Json::parse(
+            br#"{"b": [], "a": {"z": {}, "y": [1, "x/y"]}, "c": "q\"\\\n\u0001\u007f"}"#,
+        )
+        .unwrap();
         let expected = "{\n  \"a\" : {\n    \"y\" : [\n      1,\n      \"x/y\"\n    ],\n    \"z\" : {\n\n    }\n  },\n  \"b\" : [\n\n  ],\n  \"c\" : \"q\\\"\\\\\\n\\u0001\u{7f}\"\n}\n";
-        assert_eq!(String::from_utf8(value.to_sidecar_bytes()).unwrap(), expected);
-        assert_eq!(value.to_compact_sorted(), "{\"a\":{\"y\":[1,\"x\\/y\"],\"z\":{}},\"b\":[],\"c\":\"q\\\"\\\\\\n\\u0001\u{7f}\"}");
+        assert_eq!(
+            String::from_utf8(value.to_sidecar_bytes()).unwrap(),
+            expected
+        );
+        assert_eq!(
+            value.to_compact_sorted(),
+            "{\"a\":{\"y\":[1,\"x\\/y\"],\"z\":{}},\"b\":[],\"c\":\"q\\\"\\\\\\n\\u0001\u{7f}\"}"
+        );
     }
 
     #[test]
     fn reads_as_json_decoder() {
-        assert_eq!(Json::parse(b"\xef\xbb\xbf{\"a\":1}").unwrap(), Json::from_pairs([("a", Json::Number(1.0))]));
-        assert_eq!(Json::parse(br#"{"a":1,"a":2}"#).unwrap().get("a"), &Json::Number(1.0), "the first wins");
-        assert_eq!(Json::parse(b"[1,]").unwrap(), Json::Array(vec![Json::Number(1.0)]));
-        assert_eq!(Json::parse(br#"{"a":1,}"#).unwrap().get("a"), &Json::Number(1.0));
-        assert_eq!(Json::parse(br#""\ud83d\ude00\/""#).unwrap(), Json::string("😀/"));
-        for bad in [&b"{\"a\":1e400}"[..], b"{\"a\":01}", b"{\"a\":\"\\ud800\"}", b"{\"a\":1} x", b"\"a\tb\"", b"1.", b"-", b"\"\xff\"", b"1e-400", b""] {
-            assert!(Json::parse(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        assert_eq!(
+            Json::parse(b"\xef\xbb\xbf{\"a\":1}").unwrap(),
+            Json::from_pairs([("a", Json::Number(1.0))])
+        );
+        assert_eq!(
+            Json::parse(br#"{"a":1,"a":2}"#).unwrap().get("a"),
+            &Json::Number(1.0),
+            "the first wins"
+        );
+        assert_eq!(
+            Json::parse(b"[1,]").unwrap(),
+            Json::Array(vec![Json::Number(1.0)])
+        );
+        assert_eq!(
+            Json::parse(br#"{"a":1,}"#).unwrap().get("a"),
+            &Json::Number(1.0)
+        );
+        assert_eq!(
+            Json::parse(br#""\ud83d\ude00\/""#).unwrap(),
+            Json::string("😀/")
+        );
+        for bad in [
+            &b"{\"a\":1e400}"[..],
+            b"{\"a\":01}",
+            b"{\"a\":\"\\ud800\"}",
+            b"{\"a\":1} x",
+            b"\"a\tb\"",
+            b"1.",
+            b"-",
+            b"\"\xff\"",
+            b"1e-400",
+            b"",
+        ] {
+            assert!(
+                Json::parse(bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
         }
     }
 
@@ -803,19 +951,30 @@ mod tests {
         let base = Json::parse(br#"{"a": {"x": 0.10000000149011612, "y": [1, 2, 3], "z": null}, "b": true, "c": "auto"}"#).unwrap();
         let edited = base.overlaid(&Json::parse(br#"{"a": {"x": 0.1}, "d": 1}"#).unwrap());
         let changes = edited.changes_from(&base).unwrap();
-        assert_eq!(changes, Json::parse(br#"{"a": {"x": 0.1}, "d": 1}"#).unwrap());
+        assert_eq!(
+            changes,
+            Json::parse(br#"{"a": {"x": 0.1}, "d": 1}"#).unwrap()
+        );
         assert_eq!(base.overlaid(&changes), edited);
         assert_eq!(base.changes_from(&base), None);
         let stored = Json::parse(br#"{"a": {"x": 1, "new": 2}, "future": {"k": 1}}"#).unwrap();
-        assert_eq!(stored.unknown_to(&[&base]), Some(Json::parse(br#"{"a": {"new": 2}, "future": {"k": 1}}"#).unwrap()));
+        assert_eq!(
+            stored.unknown_to(&[&base]),
+            Some(Json::parse(br#"{"a": {"new": 2}, "future": {"k": 1}}"#).unwrap())
+        );
     }
 
     #[test]
     fn restoring_keeps_new_defaults_and_drops_removed_values() {
         let defaults = Json::parse(br#"{"a": 1, "b": {"c": 2, "d": [1, 2]}, "n": 5}"#).unwrap();
-        let saved = Json::parse(br#"{"a": 3, "gone": 1, "b": {"c": "text", "d": [7, 8]}, "n": null}"#).unwrap();
+        let saved =
+            Json::parse(br#"{"a": 3, "gone": 1, "b": {"c": "text", "d": [7, 8]}, "n": null}"#)
+                .unwrap();
         let restored = defaults.restoring(&saved, &[]);
-        assert_eq!(restored, Json::parse(br#"{"a": 3, "b": {"c": 2, "d": [7, 8]}, "n": 5}"#).unwrap());
+        assert_eq!(
+            restored,
+            Json::parse(br#"{"a": 3, "b": {"c": 2, "d": [7, 8]}, "n": 5}"#).unwrap()
+        );
         let restored = defaults.restoring(&saved, &["n".to_string()]);
         assert_eq!(restored.get("n"), &Json::Null);
     }

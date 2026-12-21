@@ -1,4 +1,4 @@
-//! `OpenPhotoCull`'s analysis records, field for field (`index/store.rs`).
+//! Negs culling analysis records.
 
 use serde::{Deserialize, Serialize};
 

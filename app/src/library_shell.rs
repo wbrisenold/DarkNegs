@@ -11,14 +11,18 @@
 //! `negs_library::browse`'s; this file is presentation, hit testing and input
 //! translation.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, FontWeight, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Window,
-    canvas, div, point, prelude::*, px, relative, size,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString,
+    Styled, Window, canvas, div, point, prelude::*, px, relative, size,
+    quad, Corners, Edges,
+    fill,
 };
+
 use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT};
 use negs_app::library_stats::{self, Bucket, Gear, Metric, Range, Stats};
 use negs_app::model::{LibraryKey, Workspace};
@@ -52,7 +56,9 @@ const TOOLBAR: f32 = 46.0;
 const CHIPS: f32 = 34.0;
 const BANNER: f32 = 26.0;
 /// Cull Settings, open under the toolbar.
-const CULL_SETTINGS: f32 = 176.0;
+const CULL_SETTINGS: f32 = 190.0;
+/// Pick Top per Scene, open under the toolbar.
+const CULL_TOP: f32 = 96.0;
 /// The bar naming the selection, above the foot.
 const SELECTION: f32 = 34.0;
 /// One rail row, and the rail's head and foot.
@@ -72,6 +78,7 @@ pub enum Page {
     #[default]
     Photos,
     Review,
+    Compare,
     Statistics,
 }
 
@@ -95,7 +102,7 @@ pub struct LibraryState {
     pub layout: LibraryLayout,
     /// What the last import or folder creation said, over the sheet.
     pub report: Option<String>,
-    /// The inspector rail, as macOS keeps it.
+    /// Inspector rail width.
     pub inspector: bool,
     /// The chip row under the toolbar, open from the filter control.
     pub showing_filters: bool,
@@ -105,6 +112,16 @@ pub struct LibraryState {
     pub review_from: usize,
     /// Cull Settings, open over the page with the values being edited.
     pub cull_settings: Option<Settings>,
+    /// Cull Settings slider being dragged: field index, track left and width.
+    pub cull_slider_drag: Option<CullSliderDrag>,
+    /// Track bounds per cull slider (0..3 Cull Settings, 4 Pick Top), recorded at prepaint.
+    pub cull_slider_bounds: [std::rc::Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>; 5],
+    /// Pick Top per Scene bar open.
+    pub cull_top_open: bool,
+    /// Pick Top bar: count per scene when true, percent when false.
+    pub cull_top_count_mode: bool,
+    /// Pick Top bar value: percent (1..=100) or count (1..=20).
+    pub cull_top_value: f64,
     /// Statistics: the range it counts, and the cards showing every row.
     pub stats_range: Range,
     pub stats_all_cameras: bool,
@@ -139,6 +156,11 @@ impl LibraryState {
             details: true,
             review_from: 0,
             cull_settings: None,
+            cull_slider_drag: None,
+            cull_slider_bounds: std::array::from_fn(|_| std::rc::Rc::new(std::cell::RefCell::new(None))),
+            cull_top_open: false,
+            cull_top_count_mode: false,
+            cull_top_value: 25.0,
             stats_range: Range::All,
             stats_all_cameras: false,
             stats_all_lenses: false,
@@ -164,7 +186,7 @@ struct Card {
     problem_text: Option<String>,
     modified: Option<std::time::SystemTime>,
     size: Option<u64>,
-    /// OpenPhotoCull's stored results, when the frame has been analyzed.
+    /// Stored cull results, when frame has been analyzed.
     analysis: Option<Analysis>,
 }
 
@@ -172,6 +194,23 @@ impl Card {
     fn item(&self) -> Item {
         Item::photo(&self.path)
     }
+}
+
+/// Duplicate and scene group sizes across the shown cards.
+fn stack_counts(cards: &[Card]) -> (HashMap<String, usize>, HashMap<String, usize>) {
+    let mut duplicates = HashMap::new();
+    let mut scenes = HashMap::new();
+    for card in cards {
+        if let Some(analysis) = &card.analysis {
+            if let Some(group) = &analysis.duplicate_group_id {
+                *duplicates.entry(group.clone()).or_insert(0) += 1;
+            }
+            if let Some(group) = &analysis.scene_group_id {
+                *scenes.entry(group.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+    (duplicates, scenes)
 }
 
 fn cards(app: &NegsApp) -> Vec<Card> {
@@ -206,17 +245,23 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     if app.library.page == Page::Review {
         return review(app, &theme, width, height, window, cx);
     }
+    if app.library.page == Page::Compare {
+        return compare_pair(app, &theme, width, height, cx);
+    }
     if app.library.page == Page::Statistics {
         return statistics(app, &theme, width, height, cx);
     }
 
     let cards = cards(app);
-    let rail = if app.library.inspector {
+    let show_sidebar = width >= 680.0;
+    let show_inspector = app.library.inspector && width >= 1100.0;
+    let rail = if show_inspector {
         INSPECTOR_WIDTH + 1.0
     } else {
         0.0
     };
-    let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
+    let sidebar_w = if show_sidebar { SIDEBAR_WIDTH } else { 0.0 };
+    let sheet_w = (width - sidebar_w - 1.0 - rail - 1.0).max(240.0) as f64;
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
     // The Mac shows its chip row only while the filter control is open, or
@@ -281,7 +326,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         app.thumbs.read(&borrows, ThumbSize::Medium);
     }
     // The inspector's preview.
-    let preview_want = if app.library.inspector {
+    let preview_want = if show_inspector {
         app.model.browse.selection().current().map(|item| Want {
             item: item.clone(),
             key: None,
@@ -301,11 +346,15 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     app.library.sidebar_viewport = (height - RAIL_HEAD - RAIL_FOOT).max(60.0) as f64;
     app.library.layout = layout.clone();
 
-    let sidebar_el = sidebar(app, &theme, cx);
+    let sidebar_el = if show_sidebar {
+        sidebar(app, &theme, cx)
+    } else {
+        div().into_any_element()
+    };
     let centre_el = centre(
         app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, filtering, selected, window, cx,
     );
-    let inspector_el = if app.library.inspector {
+    let inspector_el = if show_inspector {
         inspector(app, &theme, preview, height, cx)
     } else {
         div().into_any_element()
@@ -324,9 +373,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line))
         .child(centre_el)
         .children(
-            app.library
-                .inspector
-                .then(|| div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line)),
+            show_inspector.then(|| div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line)),
         )
         .child(inspector_el);
     width_el.into_any_element()
@@ -1289,7 +1336,7 @@ fn centre(
             width: search_w,
             height: 26.0,
             font_size: 10.5,
-            placeholder: SharedString::from("Search"),
+            placeholder: SharedString::from("Search name, camera, lens, date, marks"),
             ruled: true,
             serif: false,
             ..Default::default()
@@ -1782,6 +1829,7 @@ fn centre(
         .children(report)
         .child(toolbar)
         .children((app.library.cull_settings.is_some()).then(|| cull_settings_bar(app, theme, cx)))
+        .children((app.library.cull_top_open).then(|| cull_top_bar(app, theme, cx)))
         .children(folder_bar)
         .children(failure)
         .children(chip_row)
@@ -1860,6 +1908,19 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
                     cx.notify();
                 },
             ))
+            .into_any_element();
+    }
+    if let Some(failure) = &app.model.cull.failure {
+        return div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(div().font(font).text_size(px(10.0)).text_color(theme.warn).child(failure.clone()))
+            .child(toolbar_button(theme, "library-cull-retry", "↻", "Retry", false, cx, |this, _window, cx| {
+                this.model.cull_analyze(false);
+                this.after_model_update(cx);
+                cx.notify();
+            }))
             .into_any_element();
     }
     div()
@@ -2019,9 +2080,15 @@ fn open_analyze_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Ne
         false,
     ));
     entries.push(menu_entry(
-        "Pick Top 25% per Scene",
-        Command::LibraryPickTopPercent,
+        "Pick Top per Scene…",
+        Command::LibraryPickTop,
         has_root,
+        false,
+    ));
+    entries.push(menu_entry(
+        "Pick Best in Scene",
+        Command::LibraryPickBestInScene,
+        has_root && app.model.browse.current().is_some(),
         false,
     ));
     entries.push(menu_rule());
@@ -2058,83 +2125,76 @@ fn rating_menu(app: &mut NegsApp, window: &Window, cx: &mut Context<NegsApp>) {
     open_menu(app, window, entries, cx);
 }
 
+/// Drag state for one Cull Settings slider.
+#[derive(Clone, Copy, Debug)]
+pub struct CullSliderDrag {
+    /// Row index: 0 blur, 1 exposure, 2 duplicate, 3 scene.
+    pub row: usize,
+    pub low: f64,
+    pub high: f64,
+    pub track_left: f32,
+    pub track_width: f32,
+}
+
+impl CullSliderDrag {
+    fn position_for_x(&self, x: f32) -> f64 {
+        let t = ((x - self.track_left) / self.track_width.max(1.0)).clamp(0.0, 1.0);
+        self.low + f64::from(t) * (self.high - self.low)
+    }
+}
+
 /// Cull Settings over the sheet (`CullSettingsSheet`): four thresholds,
-/// stepped rather than slid, and Save regroups from stored results.
+/// adjusted with sliders, and Save regroups from stored results.
 fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let Some(settings) = app.library.cull_settings.clone() else {
         return div().into_any_element();
     };
     let font = theme.ui_font(FontWeight::NORMAL);
     let size = 9.5;
-    let rows = [
+    let rows: [(&'static str, String, f64, f64, f64, f64, &'static str); 4] = [
         (
-            "blur",
             "Blur threshold",
             format!("{:.0}", settings.blur_threshold),
+            settings.blur_threshold,
+            10.0,
+            500.0,
+            100.0,
             "Laplacian variance below this reads as blurry.",
         ),
         (
-            "exposure",
             "Exposure threshold",
             format!("{:.0}%", settings.exposure_threshold * 100.0),
+            settings.exposure_threshold * 100.0,
+            5.0,
+            90.0,
+            30.0,
             "Percentage of pixels in either luma tail.",
         ),
         (
-            "duplicate",
             "Duplicate distance",
             settings.duplicate_threshold.to_string(),
+            settings.duplicate_threshold as f64,
+            0.0,
+            30.0,
+            10.0,
             "Hamming distance within the 5 s window.",
         ),
         (
-            "scene",
             "Scene window",
             format!("{} s", settings.scene_window_secs),
+            settings.scene_window_secs as f64,
+            5.0,
+            300.0,
+            60.0,
             "Seconds between scene breaks.",
         ),
     ];
-    let mut grid = div().flex().flex_wrap().gap(px(10.0));
-    for (index, (key, label, value, help)) in rows.into_iter().enumerate() {
-        let step = match index {
-            0 => 5.0,
-            1 => 1.0,
-            _ => 1.0,
-        };
-        let value_text = value.clone();
-        let cell = div()
-            .w(px(210.0))
-            .flex()
-            .flex_col()
-            .gap(px(1.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .font(font.clone())
-                    .text_size(px(size))
-                    .text_color(theme.label)
-                    .child(label)
-                    .child(div().flex_1())
-                    .child(step_word(
-                        theme,
-                        key,
-                        index,
-                        "cull-step-down",
-                        "−",
-                        -step,
-                        cx,
-                    ))
-                    .child(div().text_color(theme.paper).child(value_text))
-                    .child(step_word(theme, key, index, "cull-step-up", "+", step, cx)),
-            )
-            .child(
-                div()
-                    .font(font.clone())
-                    .text_size(px(size - 1.0))
-                    .text_color(theme.dim)
-                    .child(help),
-            );
-        grid = grid.child(cell);
+    let mut grid = div().flex().flex_wrap().gap_x(px(16.0)).gap_y(px(6.0));
+    for (row, (label, value_text, value, low, high, default, help)) in rows.into_iter().enumerate() {
+        let bounds = app.library.cull_slider_bounds[row].clone();
+        grid = grid.child(cull_slider_cell(
+            theme, row, label, value_text, value, low, high, default, help, bounds, cx,
+        ));
     }
     div()
         .id("library-cull-settings")
@@ -2162,8 +2222,13 @@ fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>
                         .text_color(theme.dim)
                         .child("OpenPhotoCull’s thresholds. Duplicate and scene changes regroup stored results without decoding."),
                 )
+                .child(word_button(theme, "cull-settings-reset", "Reset", false, cx, |this, _window, cx| {
+                    this.library.cull_settings = Some(Settings::default());
+                    cx.notify();
+                }))
                 .child(word_button(theme, "cull-settings-cancel", "Cancel", false, cx, |this, _window, cx| {
                     this.library.cull_settings = None;
+                    this.library.cull_slider_drag = None;
                     cx.notify();
                 }))
                 .child(word_button(theme, "cull-settings-save", "Save", false, cx, |this, _window, cx| {
@@ -2171,6 +2236,7 @@ fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>
                         this.model.cull_set_settings(settings);
                     }
                     this.library.cull_settings = None;
+                    this.library.cull_slider_drag = None;
                     this.after_model_update(cx);
                     cx.notify();
                 })),
@@ -2179,48 +2245,271 @@ fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>
         .into_any_element()
 }
 
-fn step_word(
+/// Pick Top per Scene: percent or count per scene, applied with a slider.
+fn cull_top_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    if !app.library.cull_top_open {
+        return div().into_any_element();
+    }
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let size = 9.5;
+    let count_mode = app.library.cull_top_count_mode;
+    let value = app.library.cull_top_value;
+    let (low, high, default) = if count_mode { (1.0, 20.0, 1.0) } else { (5.0, 100.0, 25.0) };
+    let value_text = if count_mode {
+        format!("{} per scene", value.round() as i64)
+    } else {
+        format!("{:.0}% per scene", value)
+    };
+    let bounds = app.library.cull_slider_bounds[4].clone();
+    let cell = cull_slider_cell(
+        theme,
+        4,
+        if count_mode { "Frames per scene" } else { "Percent per scene" },
+        value_text,
+        value,
+        low,
+        high,
+        default,
+        "Ranks each scene by quality score; existing rejects stay untouched.",
+        bounds,
+        cx,
+    );
+    div()
+        .id("library-cull-top")
+        .h(px(CULL_TOP))
+        .flex_shrink_0()
+        .px(px(14.0))
+        .py(px(8.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .bg(theme.panel)
+        .border_b_1()
+        .border_color(theme.line)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(section_head(theme, "PICK TOP PER SCENE"))
+                .child(div().flex_1())
+                .child(word_button(theme, "cull-top-percent", "Percent", !count_mode, cx, |this, _window, cx| {
+                    this.library.cull_top_count_mode = false;
+                    this.library.cull_top_value = 25.0;
+                    cx.notify();
+                }))
+                .child(word_button(theme, "cull-top-count", "Count", count_mode, cx, |this, _window, cx| {
+                    this.library.cull_top_count_mode = true;
+                    this.library.cull_top_value = 1.0;
+                    cx.notify();
+                }))
+                .child(word_button(theme, "cull-top-cancel", "Cancel", false, cx, |this, _window, cx| {
+                    this.library.cull_top_open = false;
+                    this.library.cull_slider_drag = None;
+                    cx.notify();
+                }))
+                .child(word_button(theme, "cull-top-apply", "Apply", false, cx, |this, _window, cx| {
+                    let count_mode = this.library.cull_top_count_mode;
+                    let value = this.library.cull_top_value;
+                    if count_mode {
+                        this.model.cull_set_top(None, Some(value.round() as usize));
+                    } else {
+                        this.model.cull_set_top(Some(value), None);
+                    }
+                    this.model.cull_pick_top();
+                    this.library.cull_top_open = false;
+                    this.library.cull_slider_drag = None;
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(cell)
+                .child(
+                    div()
+                        .flex_1()
+                        .font(font)
+                        .text_size(px(size))
+                        .text_color(theme.dim)
+                        .child("Pick Top marks the strongest frames in each scene; rejects stay as they are."),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Sets one cull slider field from a value, clamped and rounded.
+fn set_cull_slider(app: &mut NegsApp, row: usize, value: f64) {
+    if row == 4 {
+        let count_mode = app.library.cull_top_count_mode;
+        app.library.cull_top_value = if count_mode {
+            value.round().clamp(1.0, 20.0)
+        } else {
+            ((value / 5.0).round() * 5.0).clamp(5.0, 100.0)
+        };
+        return;
+    }
+    let Some(settings) = app.library.cull_settings.as_mut() else {
+        return;
+    };
+    match row {
+        0 => settings.blur_threshold = value.round().clamp(10.0, 500.0),
+        1 => settings.exposure_threshold = ((value / 100.0) * 100.0).round() / 100.0,
+        2 => settings.duplicate_threshold = value.round().clamp(0.0, 30.0) as i64,
+        _ => settings.scene_window_secs = value.round().clamp(5.0, 300.0) as i64,
+    }
+}
+
+/// Window-level drag handler for Cull Settings sliders.
+pub fn handle_mouse_move(app: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<NegsApp>) -> bool {
+    let Some(drag) = app.library.cull_slider_drag else {
+        return false;
+    };
+    let value = drag.position_for_x(f32::from(event.position.x));
+    set_cull_slider(app, drag.row, value);
+    cx.notify();
+    true
+}
+
+/// Window-level release handler for Cull Settings sliders.
+pub fn handle_mouse_up(app: &mut NegsApp, cx: &mut Context<NegsApp>) -> bool {
+    if app.library.cull_slider_drag.take().is_some() {
+        cx.notify();
+        return true;
+    }
+    false
+}
+
+/// One Cull Settings slider: label, hairline track, value, help.
+#[allow(clippy::too_many_arguments)]
+fn cull_slider_cell(
     theme: &GpuiTheme,
-    key: &'static str,
     row: usize,
-    id: &'static str,
-    word: &'static str,
-    delta: f64,
+    label: &'static str,
+    value_text: String,
+    value: f64,
+    low: f64,
+    high: f64,
+    default: f64,
+    help: &'static str,
+    bounds: std::rc::Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    let font = theme.ui_font(FontWeight::MEDIUM);
-    let size = 9.5;
-    div()
-        .id(SharedString::from(format!("{id}-{key}")))
-        .cursor_pointer()
-        .px(px(5.0))
-        .font(font)
-        .text_size(px(size))
-        .text_color(theme.dim)
-        .child(word)
-        .on_click(cx.listener(move |this, _, _window, cx| {
-            if let Some(settings) = this.library.cull_settings.as_mut() {
-                match row {
-                    0 => {
-                        settings.blur_threshold =
-                            (settings.blur_threshold + delta).clamp(10.0, 500.0)
-                    }
-                    1 => {
-                        settings.exposure_threshold =
-                            (settings.exposure_threshold + delta / 100.0).clamp(0.05, 0.9)
-                    }
-                    2 => {
-                        settings.duplicate_threshold =
-                            (settings.duplicate_threshold + delta as i64).clamp(0, 30)
-                    }
-                    _ => {
-                        settings.scene_window_secs =
-                            (settings.scene_window_secs + delta as i64).clamp(5, 300)
-                    }
-                }
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let font_size = 9.5;
+    let fraction = ((value - low) / (high - low)).clamp(0.0, 1.0) as f32;
+    let default_fraction = ((default - low) / (high - low)).clamp(0.0, 1.0) as f32;
+    let changed = (value - default).abs() > 1e-6;
+    let track_color = theme.track;
+    let fill_color = theme.accent;
+    let tick_color = theme.dim;
+    let knob_fill = if changed { theme.accent } else { theme.panel };
+    let knob_stroke = if changed { theme.accent } else { theme.label };
+    let bounds_for_paint = bounds.clone();
+    let track = canvas(
+        move |bounds: Bounds<Pixels>, _window, _cx| {
+            *bounds_for_paint.borrow_mut() = Some(bounds);
+            bounds
+        },
+        move |bounds: Bounds<Pixels>, _prepaint: Bounds<Pixels>, window, _cx| {
+            let x0 = f32::from(bounds.origin.x) + 5.0;
+            let w = (f32::from(bounds.size.width) - 10.0).max(1.0);
+            let cy = (f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5).floor();
+            let def_x = x0 + default_fraction * w;
+            let val_x = x0 + fraction * w;
+            let r = 4.5f32;
+            window.paint_quad(fill(
+                Bounds { origin: point(px(x0), px(cy)), size: size(px(w), px(1.0)) },
+                track_color,
+            ));
+            if (val_x - def_x).abs() > r - 0.5 {
+                window.paint_quad(fill(
+                    Bounds {
+                        origin: point(px(def_x.round() - 0.5), px(cy - 4.0)),
+                        size: size(px(1.0), px(9.0)),
+                    },
+                    tick_color,
+                ));
             }
-            cx.notify();
-        }))
+            let fill_w = (val_x - x0).max(0.0);
+            if fill_w > 0.5 {
+                window.paint_quad(fill(
+                    Bounds { origin: point(px(x0), px(cy - 0.5)), size: size(px(fill_w), px(2.0)) },
+                    fill_color,
+                ));
+            }
+            let d = r * 2.0;
+            window.paint_quad(quad(
+                Bounds { origin: point(px(val_x - r), px(cy + 0.5 - r)), size: size(px(d), px(d)) },
+                Corners::all(px(r)),
+                knob_fill,
+                Edges::all(px(1.5)),
+                knob_stroke,
+                gpui::BorderStyle::Solid,
+            ));
+        },
+    )
+    .w_full()
+    .h(px(18.0));
+    let bounds_for_down = bounds.clone();
+    let track = div()
+        .relative()
+        .w_full()
+        .h(px(18.0))
+        .cursor_pointer()
+        .child(track)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                let Some(b) = *bounds_for_down.borrow() else {
+                    return;
+                };
+                let track_left = f32::from(b.origin.x) + 5.0;
+                let track_width = (f32::from(b.size.width) - 10.0).max(1.0);
+                let drag = CullSliderDrag { row, low, high, track_left, track_width };
+                if event.click_count >= 2 {
+                    set_cull_slider(this, row, default);
+                    this.library.cull_slider_drag = None;
+                } else {
+                    let pos = drag.position_for_x(f32::from(event.position.x));
+                    this.library.cull_slider_drag = Some(drag);
+                    set_cull_slider(this, row, pos);
+                }
+                cx.notify();
+            }),
+        );
+    div()
+        .w(px(260.0))
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .font(font.clone())
+                .text_size(px(font_size))
+                .text_color(if changed { theme.paper } else { theme.label })
+                .child(label)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_color(if changed { theme.paper } else { theme.dim })
+                        .child(value_text),
+                ),
+        )
+        .child(track)
+        .child(
+            div()
+                .font(font)
+                .text_size(px(font_size - 1.0))
+                .text_color(theme.dim)
+                .child(help),
+        )
         .into_any_element()
 }
 
@@ -2470,6 +2759,7 @@ fn sheet(
     let selection = app.model.browse.selection();
 
     let cull_settings = app.model.browse.settings().clone();
+    let (dup_counts, scene_counts) = stack_counts(cards);
     let mut tiles = div()
         .absolute()
         .left(px(0.0))
@@ -2510,10 +2800,22 @@ fn sheet(
         let tech_font = theme.ui_font(FontWeight::NORMAL);
         let tag_font = theme.ui_font(FontWeight::SEMIBOLD);
         let (name_size, tech_size, tag_size) = (10.5, 8.5, 7.5);
-        // OpenPhotoCull's tile badges (`cullBadges`): duplicate group, blur and
-        // exposure, at the frame's top trailing corner.
+        let dup_stack = card
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.duplicate_group_id.as_ref())
+            .and_then(|group| dup_counts.get(group).copied())
+            .filter(|count| *count > 1);
+        let scene_stack = card
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.scene_group_id.as_ref())
+            .and_then(|group| scene_counts.get(group).copied())
+            .filter(|count| *count > 1);
+        // Cull tile badges: score, duplicate and
+        // scene stacks, blur and exposure, at the frame's top trailing corner.
         let cull_badges: Option<AnyElement> = card.analysis.as_ref().map(|analysis| {
-            let glyph = |word: &'static str| {
+            let glyph = |word: String| {
                 div()
                     .px(px(3.5))
                     .rounded(px(6.0))
@@ -2530,6 +2832,14 @@ fn sheet(
                 .flex()
                 .items_center()
                 .gap(px(3.0));
+            let score = (cull::quality(analysis).score * 100.0).round() as i64;
+            row = row.child(glyph(score.to_string()));
+            if let Some(count) = dup_stack {
+                row = row.child(glyph(format!("⧉{count}")));
+            }
+            if let Some(count) = scene_stack {
+                row = row.child(glyph(format!("▦{count}")));
+            }
             if let Some(group) = &analysis.duplicate_group_id {
                 let color = cull::DUPLICATE_COLORS[cull::duplicate_color_index(group)];
                 row = row.child(
@@ -2544,10 +2854,10 @@ fn sheet(
                 );
             }
             if cull::is_blurry(analysis, &cull_settings) {
-                row = row.child(glyph("≈"));
+                row = row.child(glyph("≈".to_string()));
             }
             if cull::has_exposure_issue(analysis, &cull_settings) {
-                row = row.child(glyph("◐"));
+                row = row.child(glyph("◐".to_string()));
             }
             row.into_any_element()
         });
@@ -2684,6 +2994,13 @@ fn sheet(
                                             .text_color(accent)
                                             .child("✓"),
                                     ),
+                                    Some(Flag::Maybe) => Some(
+                                        div()
+                                            .font(tag_font.clone())
+                                            .text_size(px(tag_size))
+                                            .text_color(label)
+                                            .child("?"),
+                                    ),
                                     Some(Flag::Reject) => Some(
                                         div()
                                             .font(tag_font.clone())
@@ -2785,6 +3102,18 @@ fn selection_bar(
             cx,
             |this, _window, cx| {
                 this.model.browse_key(LibraryKey::Pick);
+                this.after_model_update(cx);
+                cx.notify();
+            },
+        ))
+        .child(bar_button(
+            theme,
+            "library-selection-maybe",
+            "Maybe",
+            false,
+            cx,
+            |this, _window, cx| {
+                this.model.browse_key(LibraryKey::Maybe);
                 this.after_model_update(cx);
                 cx.notify();
             },
@@ -2999,6 +3328,7 @@ fn inspector(
                         &card,
                         false,
                         app.model.browse.settings(),
+                        app.model.cull_scene_rank(&card.path),
                         cx,
                     ))
             }
@@ -3014,6 +3344,7 @@ fn details(
     card: &Card,
     review_hint: bool,
     settings: &Settings,
+    scene_rank: Option<(usize, usize)>,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let name_font = theme.ui_font(FontWeight::SEMIBOLD);
@@ -3076,6 +3407,7 @@ fn details(
     let mut flags = div().flex().items_center().gap(px(4.0));
     for (word, glyph, key, active) in [
         ("Pick", "✓", LibraryKey::Pick, card.flag == Some(Flag::Pick)),
+        ("Maybe", "?", LibraryKey::Maybe, card.flag == Some(Flag::Maybe)),
         (
             "Reject",
             "✕",
@@ -3202,7 +3534,7 @@ fn details(
                 .map(|exposure| detail_row(theme, "Exposure", exposure)),
         )
         .child(div().h(px(1.0)).w_full().bg(theme.line))
-        .child(cull_block(theme, card, settings, cx))
+        .child(cull_block(theme, card, settings, scene_rank, cx))
         .child(div().h(px(1.0)).w_full().bg(theme.line))
         .child(open_button(theme, card, cx))
         .child(reveal_button(theme, card, cx))
@@ -3212,7 +3544,7 @@ fn details(
                 .font(theme.ui_font(FontWeight::NORMAL))
                 .text_size(px(8.5))
                 .text_color(theme.dim.opacity(0.8))
-                .child("P pick · X reject · U unflag · 0–5 rate · ← → move · Return develop")
+                .child("P pick · M maybe · X reject · U unflag · 0–5 rate · ← → move · Return develop")
         }))
         .into_any_element()
 }
@@ -3232,13 +3564,14 @@ fn exposure_text(analysis: &Analysis) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// OpenPhotoCull's verdicts for the selected frame (`LibraryDetails`'s
+/// Cull verdicts for selected frame (`LibraryDetails`'s
 /// `cullResults`): the blur intent, focus and exposure, the duplicate group
 /// with Pick Best, and the scene.
 fn cull_block(
     theme: &GpuiTheme,
     card: &Card,
     settings: &Settings,
+    scene_rank: Option<(usize, usize)>,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let note_font = theme.ui_font(FontWeight::NORMAL);
@@ -3270,9 +3603,51 @@ fn cull_block(
                 ),
         );
     let Some(analysis) = &card.analysis else {
-        return div().into_any_element();
+        return block
+            .child(
+                div()
+                    .font(note_font)
+                    .text_size(px(note_size))
+                    .text_color(theme.dim)
+                    .child("No analysis yet. Run Analyze in the toolbar."),
+            )
+            .into_any_element();
+    };
+    let quality = cull::quality(analysis);
+    let score = (quality.score * 100.0).round() as i64;
+    let score_color = if score >= 75 {
+        theme.accent
+    } else if score >= 45 {
+        theme.label
+    } else {
+        theme.warn
     };
     block = block
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .font(theme.ui_font(FontWeight::SEMIBOLD))
+                        .text_size(px(11.0))
+                        .text_color(score_color)
+                        .child(format!("Score {score}")),
+                )
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(note_size))
+                        .text_color(theme.dim)
+                        .child(format!(
+                            "sharp {:.0}% · exposure {:.0}% · eyes {}",
+                            quality.sharpness * 100.0,
+                            quality.exposure_quality * 100.0,
+                            if quality.closed_eyes { "closed" } else { "open" }
+                        )),
+                ),
+        )
         .child(verdict_row(
             theme,
             "Focus",
@@ -3340,10 +3715,53 @@ fn cull_block(
         );
     }
     if let Some(scene) = &analysis.scene_group_id {
-        block = block.child(detail_row(theme, "Scene", scene.replace("scene-", "")));
+        let scene_label = scene.replace("scene-", "");
+        let value = match scene_rank {
+            Some((rank, total)) => format!("Scene {scene_label} · #{rank} of {total}"),
+            None => format!("Scene {scene_label}"),
+        };
+        block = block.child(detail_row(theme, "Scene", value));
+        let item = card.item();
+        block = block.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .font(row_font.clone())
+                .text_size(px(row_size))
+                .text_color(theme.dim)
+                .child("Ranked by quality score")
+                .child(div().flex_1())
+                .child(word_button(
+                    theme,
+                    "library-pick-best-scene",
+                    "Pick Best in Scene",
+                    false,
+                    cx,
+                    move |this, _window, cx| {
+                        this.model.cull_pick_best_in_scene(&item);
+                        this.after_model_update(cx);
+                        cx.notify();
+                    },
+                )),
+        );
     }
     if let Some(faces) = analysis.faces.as_ref().filter(|faces| !faces.is_empty()) {
         block = block.child(detail_row(theme, "Faces", faces.len().to_string()));
+        let thumbs: Vec<AnyElement> = faces
+            .iter()
+            .filter_map(|face| face.face_thumbnail_path.as_ref())
+            .map(|path| {
+                gpui::img(PathBuf::from(path.as_str()))
+                    .w(px(36.0))
+                    .h(px(36.0))
+                    .rounded(px(4.0))
+                    .into_any_element()
+            })
+            .collect();
+        if !thumbs.is_empty() {
+            block = block.child(div().flex().gap(px(4.0)).children(thumbs));
+        }
     }
     block.into_any_element()
 }
@@ -4790,6 +5208,247 @@ fn more_button(
         .into_any_element()
 }
 
+/// Side-by-side cull pair: the current frame and the next one, with score,
+/// verdicts and Pick/Maybe/Reject on each side.
+fn compare_pair(
+    app: &mut NegsApp,
+    theme: &GpuiTheme,
+    _width: f32,
+    height: f32,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let cards = cards(app);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let title_font = theme.ui_font(FontWeight::BOLD);
+    let current = app.model.browse.selection().current().cloned();
+    let index = current
+        .as_ref()
+        .and_then(|item| cards.iter().position(|card| card.item() == *item))
+        .unwrap_or(0);
+    if cards.len() < 2 {
+        return div()
+            .id("library-compare-empty")
+            .flex_1()
+            .w_full()
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .bg(theme.canvas)
+            .child(
+                div()
+                    .font(note_font)
+                    .text_size(px(11.0))
+                    .text_color(theme.dim)
+                    .child("Need two photographs to compare."),
+            )
+            .child(review_button(
+                theme,
+                "library-compare-back-empty",
+                "‹ Review",
+                false,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.page = Page::Review;
+                    cx.notify();
+                },
+            ))
+            .into_any_element();
+    }
+    let left = &cards[index];
+    let right = &cards[(index + 1) % cards.len()];
+    let left_want = Want { item: left.item(), key: None, loose: None };
+    let right_want = Want { item: right.item(), key: None, loose: None };
+    {
+        let borrows = [&left_want, &right_want];
+        app.thumbs.read(&borrows, ThumbSize::Large);
+    }
+    let left_thumb = app.thumbs.shown(&left_want, ThumbSize::Large);
+    let right_thumb = app.thumbs.shown(&right_want, ThumbSize::Large);
+    let header = div()
+        .h(px(REVIEW_HEADER))
+        .flex_shrink_0()
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .bg(theme.panel)
+        .border_b_1()
+        .border_color(theme.line)
+        .child(review_button(
+            theme,
+            "library-compare-back",
+            "‹ Review",
+            false,
+            false,
+            cx,
+            |this, _window, cx| {
+                this.library.page = Page::Review;
+                cx.notify();
+            },
+        ))
+        .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
+        .child(
+            div()
+                .font(title_font)
+                .text_size(px(9.0))
+                .text_color(theme.accent)
+                .child("COMPARE"),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .font(note_font)
+                .text_size(px(9.5))
+                .text_color(theme.dim)
+                .child(format!("{} / {}", index + 1, cards.len())),
+        );
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_row()
+        .gap(px(1.0))
+        .bg(theme.line)
+        .child(compare_column(theme, left, left_thumb, "left", cx))
+        .child(compare_column(theme, right, right_thumb, "right", cx));
+    div()
+        .id("library-compare")
+        .flex_1()
+        .w_full()
+        .h(px(height))
+        .flex()
+        .flex_col()
+        .bg(theme.canvas)
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+fn compare_column(
+    theme: &GpuiTheme,
+    card: &Card,
+    thumb: Option<Arc<Thumb>>,
+    side: &'static str,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let name_font = theme.ui_font(FontWeight::MEDIUM);
+    let item = card.item();
+    let score = card
+        .analysis
+        .as_ref()
+        .map(|analysis| (cull::quality(analysis).score * 100.0).round() as i64);
+    let focus = card
+        .analysis
+        .as_ref()
+        .and_then(|analysis| analysis.subject_focus.as_ref())
+        .map(|focus| focus.verdict.clone())
+        .unwrap_or_else(|| "—".into());
+    let exposure = card
+        .analysis
+        .as_ref()
+        .map(|analysis| cull::exposure_verdict(analysis, &Settings::default()).to_string())
+        .unwrap_or_else(|| "—".into());
+    let eyes = card
+        .analysis
+        .as_ref()
+        .and_then(|analysis| analysis.closed_eyes.as_ref())
+        .map(|eyes| if eyes.has_closed_eyes { "Closed" } else { "Open" }.to_string())
+        .unwrap_or_else(|| "—".into());
+    let (pick_id, maybe_id, reject_id) = if side == "left" {
+        ("compare-left-pick", "compare-left-maybe", "compare-left-reject")
+    } else {
+        ("compare-right-pick", "compare-right-maybe", "compare-right-reject")
+    };
+    let item_pick = item.clone();
+    let item_maybe = item.clone();
+    let item_reject = item.clone();
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme.canvas)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .bg(gpui::black())
+                .child(match thumb {
+                    Some(thumb) => painted(thumb, true),
+                    None => div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font(note_font.clone())
+                        .text_size(px(10.0))
+                        .text_color(theme.dim)
+                        .child(card.name.clone())
+                        .into_any_element(),
+                }),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .px(px(12.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .bg(theme.panel)
+                .child(
+                    div()
+                        .font(name_font)
+                        .text_size(px(11.0))
+                        .text_color(theme.paper)
+                        .child(one_line(div().child(card.name.clone()))),
+                )
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.5))
+                        .text_color(theme.label)
+                        .child(format!(
+                            "Score {} · Focus {} · Exposure {} · Eyes {}",
+                            score.map(|s| s.to_string()).unwrap_or_else(|| "—".into()),
+                            focus,
+                            exposure,
+                            eyes
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(review_button(theme, pick_id, "Pick", card.flag == Some(Flag::Pick), false, cx, move |this, _w, cx| {
+                            this.model.browse_mark(&[item_pick.clone()], LibraryKey::Pick);
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }))
+                        .child(review_button(theme, maybe_id, "Maybe", card.flag == Some(Flag::Maybe), false, cx, move |this, _w, cx| {
+                            this.model.browse_mark(&[item_maybe.clone()], LibraryKey::Maybe);
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }))
+                        .child(review_button(theme, reject_id, "Reject", card.flag == Some(Flag::Reject), false, cx, move |this, _w, cx| {
+                            this.model.browse_mark(&[item_reject.clone()], LibraryKey::Reject);
+                            this.after_model_update(cx);
+                            cx.notify();
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
 fn review(
     app: &mut NegsApp,
     theme: &GpuiTheme,
@@ -4799,6 +5458,7 @@ fn review(
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let cards = cards(app);
+    let (dup_counts, scene_counts) = stack_counts(&cards);
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let review_font = theme.ui_font(FontWeight::BOLD);
     let name_font = theme.ui_font(FontWeight::MEDIUM);
@@ -4946,6 +5606,18 @@ fn review(
             ))
             .child(review_button(
                 theme,
+                "library-review-compare",
+                "Compare",
+                false,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.page = Page::Compare;
+                    cx.notify()
+                },
+            ))
+            .child(review_button(
+                theme,
                 "library-review-develop",
                 "Develop",
                 true,
@@ -4960,6 +5632,13 @@ fn review(
             ))
     };
 
+    let preview_dims = preview.as_ref().map(|thumb| (thumb.width, thumb.height));
+    let face_boxes: Vec<[f64; 4]> = card
+        .analysis
+        .as_ref()
+        .and_then(|analysis| analysis.faces.as_ref())
+        .map(|faces| faces.iter().map(|face| face.bounding_box).collect())
+        .unwrap_or_default();
     let stage_picture: AnyElement = if card.missing {
         div()
             .font(note_font.clone())
@@ -4977,6 +5656,39 @@ fn review(
                 .child(card.name.clone())
                 .into_any_element(),
         }
+    };
+    let accent = theme.accent;
+    let face_overlay: Option<AnyElement> = if face_boxes.is_empty() {
+        None
+    } else {
+        preview_dims.map(|(img_w, img_h)| {
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let area = contain_bounds(bounds, img_w, img_h);
+                    for b in &face_boxes {
+                        let x = f32::from(area.origin.x) + f32::from(area.size.width) * b[0] as f32;
+                        let y = f32::from(area.origin.y)
+                            + f32::from(area.size.height) * (1.0 - b[1] as f32 - b[3] as f32);
+                        let w = f32::from(area.size.width) * b[2] as f32;
+                        let h = f32::from(area.size.height) * b[3] as f32;
+                        window.paint_quad(gpui::quad(
+                            Bounds {
+                                origin: point(px(x), px(y)),
+                                size: size(px(w), px(h)),
+                            },
+                            gpui::Corners::default(),
+                            gpui::transparent_black(),
+                            gpui::Edges::all(px(2.0)),
+                            accent,
+                            gpui::BorderStyle::Solid,
+                        ));
+                    }
+                },
+            )
+            .size_full()
+            .into_any_element()
+        })
     };
     // The step chevrons float over the stage, centred on it.
     let stage_h = (height - REVIEW_HEADER - REVIEW_STRIP).max(0.0);
@@ -4996,7 +5708,15 @@ fn review(
                 .right(px(54.0))
                 .top(px(24.0))
                 .bottom(px(24.0))
-                .child(stage_picture),
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(stage_picture)
+                        .children(face_overlay.map(|overlay| {
+                            div().absolute().inset_0().child(overlay)
+                        })),
+                ),
         )
         .child(
             div()
@@ -5045,6 +5765,7 @@ fn review(
                 .children(card.flag.map(|flag| {
                     let (word, ink) = match flag {
                         Flag::Pick => ("✓ Pick", theme.accent),
+                        Flag::Maybe => ("? Maybe", theme.label),
                         Flag::Reject => ("✕ Reject", theme.warn),
                     };
                     div()
@@ -5052,7 +5773,7 @@ fn review(
                         .py(px(3.0))
                         .rounded(px(9.0))
                         .bg(gpui::black().opacity(0.45))
-                        .font(tag_font)
+                        .font(tag_font.clone())
                         .text_size(px(tag_size))
                         .text_color(ink)
                         .child(word)
@@ -5071,7 +5792,14 @@ fn review(
                 .px(px(14.0))
                 .pt(px(14.0))
                 .overflow_hidden()
-                .child(details(theme, card, true, app.model.browse.settings(), cx)),
+                .child(details(
+                    theme,
+                    card,
+                    true,
+                    app.model.browse.settings(),
+                    app.model.cull_scene_rank(&card.path),
+                    cx,
+                )),
         )
     } else {
         None
@@ -5093,11 +5821,38 @@ fn review(
         let thumb = app.thumbs.shown(&strip_wants[offset], ThumbSize::Strip);
         let chosen = candidate.item();
         let is_current = candidate_index == index;
+        let score = candidate
+            .analysis
+            .as_ref()
+            .map(|analysis| (cull::quality(analysis).score * 100.0).round() as i64);
+        let dup_stack = candidate
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.duplicate_group_id.as_ref())
+            .and_then(|group| dup_counts.get(group).copied())
+            .filter(|count| *count > 1);
+        let scene_stack = candidate
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.scene_group_id.as_ref())
+            .and_then(|group| scene_counts.get(group).copied())
+            .filter(|count| *count > 1);
+        let badge = |word: String| {
+            div()
+                .px(px(3.0))
+                .rounded(px(4.0))
+                .bg(theme.badge_bg)
+                .font(tag_font.clone())
+                .text_size(px(7.0))
+                .text_color(theme.paper)
+                .child(word)
+        };
         strip = strip.child(
             div()
                 .id(SharedString::from(format!(
                     "library-review-frame-{candidate_index}"
                 )))
+                .relative()
                 .w(px(66.0))
                 .h(px(46.0))
                 .flex_shrink_0()
@@ -5115,6 +5870,27 @@ fn review(
                     Some(thumb) => painted(thumb, false),
                     None => div().into_any_element(),
                 })
+                .children(score.map(|score| {
+                    div()
+                        .absolute()
+                        .left(px(3.0))
+                        .bottom(px(2.0))
+                        .child(badge(score.to_string()))
+                }))
+                .children(dup_stack.map(|count| {
+                    div()
+                        .absolute()
+                        .right(px(3.0))
+                        .top(px(2.0))
+                        .child(badge(format!("⧉{count}")))
+                }))
+                .children(scene_stack.map(|count| {
+                    div()
+                        .absolute()
+                        .right(px(3.0))
+                        .bottom(px(2.0))
+                        .child(badge(format!("▦{count}")))
+                }))
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.model.browse_mut().selection_mut().select(&chosen);
                     this.after_model_update(cx);
@@ -5467,6 +6243,15 @@ pub fn key(
     }
     let key = event.keystroke.key.as_str();
     match app.library.page {
+        Page::Compare => match key {
+            "escape" | "g" => {
+                app.library.page = Page::Review;
+                window.focus(&cx.focus_handle(), cx);
+                cx.notify();
+                true
+            }
+            _ => false,
+        },
         Page::Review => match key {
             "escape" | "g" => {
                 app.library.page = Page::Photos;

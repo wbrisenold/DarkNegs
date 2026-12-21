@@ -53,7 +53,10 @@ pub struct FolderBin {
 impl FolderBin {
     /// A bin that moves files into `folder`.
     pub fn new(folder: impl Into<PathBuf>) -> FolderBin {
-        FolderBin { folder: folder.into(), count: 0 }
+        FolderBin {
+            folder: folder.into(),
+            count: 0,
+        }
     }
 }
 
@@ -70,7 +73,11 @@ impl Bin for FolderBin {
             let landed = self.folder.join(format!("{}-{}", self.count, name));
             // Reserve the name, so a second delete never renames over a
             // file another writer put there.
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&landed) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&landed)
+            {
                 Ok(_) => match std::fs::rename(file, &landed) {
                     Ok(()) => return Ok(landed),
                     Err(e) => {
@@ -121,40 +128,79 @@ pub struct Question {
 impl DeletePlan {
     /// `duplicates` gives a photograph's duplicates by variant id,
     /// `companion` its camera JPEG.
-    pub fn new(chosen: &[Item], duplicates: impl Fn(&Path) -> Vec<String>, companion: impl Fn(&Path) -> Option<PathBuf>) -> DeletePlan {
+    pub fn new(
+        chosen: &[Item],
+        duplicates: impl Fn(&Path) -> Vec<String>,
+        companion: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> DeletePlan {
         let mut seen = HashSet::new();
-        let chosen: Vec<Item> = chosen.iter().filter(|i| seen.insert((*i).clone())).cloned().collect();
+        let chosen: Vec<Item> = chosen
+            .iter()
+            .filter(|i| seen.insert((*i).clone()))
+            .cloned()
+            .collect();
         // A photograph's file goes only with every one of its duplicates.
         let files: Vec<PathBuf> = chosen
             .iter()
-            .filter(|i| i.variant.is_none() && duplicates(&i.photo).iter().all(|id| seen.contains(&Item::duplicate(&i.photo, id.as_str()))))
+            .filter(|i| {
+                i.variant.is_none()
+                    && duplicates(&i.photo)
+                        .iter()
+                        .all(|id| seen.contains(&Item::duplicate(&i.photo, id.as_str())))
+            })
             .map(|i| i.photo.clone())
             .collect();
         let trashed: HashSet<&PathBuf> = files.iter().collect();
-        let removed: Vec<Item> = chosen.iter().filter(|i| !trashed.contains(&i.photo)).cloned().collect();
-        let items = chosen.iter().filter(|i| i.variant.is_none() || !trashed.contains(&i.photo)).cloned().collect();
+        let removed: Vec<Item> = chosen
+            .iter()
+            .filter(|i| !trashed.contains(&i.photo))
+            .cloned()
+            .collect();
+        let items = chosen
+            .iter()
+            .filter(|i| i.variant.is_none() || !trashed.contains(&i.photo))
+            .cloned()
+            .collect();
         let following = files.iter().map(|file| duplicates(file).len()).sum();
-        let companions = files.iter().filter_map(|file| companion(file).map(|p| (file.clone(), p))).collect();
+        let companions = files
+            .iter()
+            .filter_map(|file| companion(file).map(|p| (file.clone(), p)))
+            .collect();
         let renamed = removed
             .iter()
             .filter(|i| i.variant.is_none())
             .filter_map(|photo| {
-                let first = duplicates(&photo.photo).into_iter().find(|id| !seen.contains(&Item::duplicate(&photo.photo, id.as_str())))?;
+                let first = duplicates(&photo.photo)
+                    .into_iter()
+                    .find(|id| !seen.contains(&Item::duplicate(&photo.photo, id.as_str())))?;
                 Some((Item::duplicate(&photo.photo, first), photo.clone()))
             })
             .collect();
-        DeletePlan { items, files, duplicates: removed, following, companions, renamed }
+        DeletePlan {
+            items,
+            files,
+            duplicates: removed,
+            following,
+            companions,
+            renamed,
+        }
     }
 
     /// What `item` is called once the plan is done: a duplicate that takes
     /// its photograph's place becomes the photograph.
     pub fn after(&self, item: &Item) -> Item {
-        self.renamed.iter().find(|(from, _)| from == item).map_or_else(|| item.clone(), |(_, to)| to.clone())
+        self.renamed
+            .iter()
+            .find(|(from, _)| from == item)
+            .map_or_else(|| item.clone(), |(_, to)| to.clone())
     }
 
     /// The photographs among `duplicates`, kept for their duplicates.
     fn kept_photographs(&self) -> usize {
-        self.duplicates.iter().filter(|i| i.variant.is_none()).count()
+        self.duplicates
+            .iter()
+            .filter(|i| i.variant.is_none())
+            .count()
     }
 
     /// Whether the plan has no items.
@@ -182,7 +228,12 @@ impl DeletePlan {
         if !self.files.is_empty() {
             format!("Move to {bin}")
         } else if self.kept_photographs() > 0 {
-            if self.duplicates.len() > 1 { "Remove Photographs" } else { "Remove Photograph" }.into()
+            if self.duplicates.len() > 1 {
+                "Remove Photographs"
+            } else {
+                "Remove Photograph"
+            }
+            .into()
         } else if self.duplicates.len() > 1 {
             "Remove Duplicates".into()
         } else {
@@ -211,16 +262,29 @@ impl DeletePlan {
     /// The alert before it, as macOS words it. A single photograph is named
     /// rather than counted. `name` gives an item's name in the strip.
     /// `bin` is what the platform calls it ("Trash", "Recycle Bin").
-    #[expect(clippy::fn_params_excessive_bools, reason = "single permanent-delete flag mirrors app preference")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "single permanent-delete flag mirrors app preference"
+    )]
     pub fn question(&self, name: impl Fn(&Item) -> String, permanent: bool, bin: &str) -> Question {
         let photos = self.files.len();
         let copies = self.duplicates.len();
         let following = self.following;
-        let count = |n: usize, noun: &str| if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") };
+        let count = |n: usize, noun: &str| {
+            if n == 1 {
+                format!("1 {noun}")
+            } else {
+                format!("{n} {noun}s")
+            }
+        };
         let with = if following == 0 {
             String::new()
         } else if photos == 1 {
-            if following == 1 { ", with its duplicate".into() } else { format!(", with its {following} duplicates") }
+            if following == 1 {
+                ", with its duplicate".into()
+            } else {
+                format!(", with its {following} duplicates")
+            }
         } else {
             format!(", with {}", count(following, "duplicate"))
         };
@@ -228,7 +292,9 @@ impl DeletePlan {
             (true, true) => "the original photograph’s file and its Negs rating and edits",
             (true, false) => "the photograph files and their Negs ratings and edits",
             (false, true) => "the photograph’s file, its camera JPEG and its Negs rating and edits",
-            (false, false) => "the photograph files, their camera JPEGs and their Negs ratings and edits",
+            (false, false) => {
+                "the photograph files, their camera JPEGs and their Negs ratings and edits"
+            }
         };
         let kept = self.kept_photographs();
         let copies_go = match (kept, copies) {
@@ -255,18 +321,39 @@ impl DeletePlan {
             };
             return Question {
                 message,
-                information: format!("{copies_go} You can put {} back with Undo.", if copies == 1 { "it" } else { "them" }),
+                information: format!(
+                    "{copies_go} You can put {} back with Undo.",
+                    if copies == 1 { "it" } else { "them" }
+                ),
                 button: "Remove".into(),
             };
         }
-        let what = if photos == 1 && copies == 0 { format!("“{}”", name(&Item::photo(&self.files[0]))) } else { count(photos, "photograph") };
-        let and_copies = if copies == 0 { String::new() } else { format!(" and remove {removals}") };
+        let what = if photos == 1 && copies == 0 {
+            format!("“{}”", name(&Item::photo(&self.files[0])))
+        } else {
+            count(photos, "photograph")
+        };
+        let and_copies = if copies == 0 {
+            String::new()
+        } else {
+            format!(" and remove {removals}")
+        };
         if permanent {
-            let back = if copies == 0 { "" } else { " The duplicates can be put back with Undo." };
-            let also = if copies == 0 { String::new() } else { format!(" {copies_go}") };
+            let back = if copies == 0 {
+                ""
+            } else {
+                " The duplicates can be put back with Undo."
+            };
+            let also = if copies == 0 {
+                String::new()
+            } else {
+                format!(" {copies_go}")
+            };
             return Question {
                 message: format!("Delete {what} permanently{and_copies}?"),
-                information: format!("This volume has no {bin}, so {files_go} are deleted at once{with}. This can’t be undone.{also}{back}"),
+                information: format!(
+                    "This volume has no {bin}, so {files_go} are deleted at once{with}. This can’t be undone.{also}{back}"
+                ),
                 button: "Delete".into(),
             };
         }
@@ -279,11 +366,19 @@ impl DeletePlan {
         if let Some(c) = first.get(..1) {
             first = format!("{}{}", c.to_uppercase(), &first[1..]);
         }
-        let also = if copies == 0 { String::new() } else { format!("{copies_go} ") };
+        let also = if copies == 0 {
+            String::new()
+        } else {
+            format!("{copies_go} ")
+        };
         Question {
             message: format!("Move {what} to the {bin}{and_copies}?"),
             information: format!("{first} are moved to the {bin}{with}. {also}{back}"),
-            button: if copies == 0 { format!("Move to {bin}") } else { "Delete".into() },
+            button: if copies == 0 {
+                format!("Move to {bin}")
+            } else {
+                "Delete".into()
+            },
         }
     }
 }
@@ -298,11 +393,29 @@ mod tests {
         let a2 = Item::duplicate("/p/a.CR3", "d1");
         let a3 = Item::duplicate("/p/a.CR3", "d3");
         let b2 = Item::duplicate("/p/b.CR3", "d2");
-        let ids = |p: &Path| if p == Path::new("/p/a.CR3") { vec!["d1".to_string(), "d3".to_string()] } else { vec!["d2".to_string()] };
+        let ids = |p: &Path| {
+            if p == Path::new("/p/a.CR3") {
+                vec!["d1".to_string(), "d3".to_string()]
+            } else {
+                vec!["d2".to_string()]
+            }
+        };
         let jpeg = |p: &Path| (p == Path::new("/p/a.CR3")).then(|| PathBuf::from("/p/a.JPG"));
-        let plan = DeletePlan::new(&[a.clone(), a2.clone(), a3.clone(), b2.clone(), a.clone()], ids, jpeg);
-        assert_eq!(plan.items, [a.clone(), b2.clone()], "a duplicate of a photograph that goes goes with it");
-        assert_eq!(plan.files, [PathBuf::from("/p/a.CR3")], "with all its duplicates, the file goes");
+        let plan = DeletePlan::new(
+            &[a.clone(), a2.clone(), a3.clone(), b2.clone(), a.clone()],
+            ids,
+            jpeg,
+        );
+        assert_eq!(
+            plan.items,
+            [a.clone(), b2.clone()],
+            "a duplicate of a photograph that goes goes with it"
+        );
+        assert_eq!(
+            plan.files,
+            [PathBuf::from("/p/a.CR3")],
+            "with all its duplicates, the file goes"
+        );
         assert_eq!(plan.duplicates, std::slice::from_ref(&b2));
         assert_eq!(plan.following, 2);
         assert_eq!(plan.renamed, []);
@@ -312,7 +425,10 @@ mod tests {
             Some(id) => format!("{} ({id})", i.file_name()),
         };
         let q = plan.question(name, false, "Recycle Bin");
-        assert_eq!(q.message, "Move 1 photograph to the Recycle Bin and remove 1 duplicate?");
+        assert_eq!(
+            q.message,
+            "Move 1 photograph to the Recycle Bin and remove 1 duplicate?"
+        );
         assert_eq!(
             q.information,
             "The photograph’s file, its camera JPEG and its Negs rating and edits are moved to the Recycle Bin, with its 2 duplicates. The duplicate’s rating and edits are removed from its .negs file; the photograph stays. You can put them back with Undo or from the Recycle Bin."
@@ -334,19 +450,33 @@ mod tests {
             "Its rating and edits are removed from its .negs file; the file stays, and its duplicate “a.CR3 (d1)” takes its place. You can put it back with Undo."
         );
         assert_eq!(q.button, "Remove");
-        assert!(!DeletePlan::new(std::slice::from_ref(&a), ids, jpeg).question(name, true, "Trash").message.contains("permanently"));
+        assert!(
+            !DeletePlan::new(std::slice::from_ref(&a), ids, jpeg)
+                .question(name, true, "Trash")
+                .message
+                .contains("permanently")
+        );
         let some = DeletePlan::new(&[a.clone(), a2], ids, jpeg);
         assert_eq!(some.renamed, [(a3, a)]);
-        assert_eq!(some.question(name, false, "Trash").message, "Remove 1 photograph and 1 duplicate?");
+        assert_eq!(
+            some.question(name, false, "Trash").message,
+            "Remove 1 photograph and 1 duplicate?"
+        );
         assert_eq!(some.action_name("Trash"), "Remove Photographs");
         let one = DeletePlan::new(&[Item::photo("/p/c.jpg")], |_| vec![], |_| None);
         let q = one.question(name, false, "Trash");
         assert_eq!(q.message, "Move “c.jpg” to the Trash?");
-        assert_eq!(q.information, "The original photograph’s file and its Negs rating and edits are moved to the Trash. You can put it back with Undo or from the Trash.");
+        assert_eq!(
+            q.information,
+            "The original photograph’s file and its Negs rating and edits are moved to the Trash. You can put it back with Undo or from the Trash."
+        );
         assert_eq!(q.button, "Move to Trash");
         let q = one.question(name, true, "Trash");
         assert_eq!(q.message, "Delete “c.jpg” permanently?");
-        assert_eq!(q.information, "This volume has no Trash, so the original photograph’s file and its Negs rating and edits are deleted at once. This can’t be undone.");
+        assert_eq!(
+            q.information,
+            "This volume has no Trash, so the original photograph’s file and its Negs rating and edits are deleted at once. This can’t be undone."
+        );
         let copies = DeletePlan::new(std::slice::from_ref(&b2), ids, jpeg);
         assert_eq!(copies.action_name("Trash"), "Remove Duplicate");
         let q = copies.question(name, false, "Trash");

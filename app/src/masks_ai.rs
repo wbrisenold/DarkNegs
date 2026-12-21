@@ -20,6 +20,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(feature = "onnx"))]
 use std::time::Duration;
 
+#[cfg(not(feature = "onnx"))]
+const MAX_HELPER_STDOUT: u64 = 64 * 1024 * 1024;
+#[cfg(not(feature = "onnx"))]
+const MAX_HELPER_STDERR: u64 = 16 * 1024;
+#[cfg(not(feature = "onnx"))]
+const MAX_HELPER_DETAIL_CHARS: usize = 512;
+
 use image::{GrayImage, RgbImage};
 use negs_app::masks::{MaskSource, Provider};
 
@@ -849,14 +856,10 @@ fn run_helper_once(
         }
     });
     let stdout_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
+        read_capped(&mut stdout, MAX_HELPER_STDOUT)
     });
     let stderr_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
+        read_capped(&mut stderr, MAX_HELPER_STDERR)
     });
     let started = std::time::Instant::now();
     let status = loop {
@@ -894,16 +897,32 @@ fn run_helper_once(
         }
     };
     let _ = writer.join();
-    let stdout = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
+    let stdout = match stdout_thread.join().unwrap_or_else(|_| {
+        Err(std::io::Error::other("stdout reader panicked"))
+    }) {
+        Ok(stdout) => stdout,
+        Err(error) => return Err(HelperFailure {
+            message: format!("Mask inference stdout exceeded limit or could not be read: {error}"),
+            retryable: false,
+        }),
+    };
+    let stderr = match stderr_thread.join().unwrap_or_else(|_| {
+        Err(std::io::Error::other("stderr reader panicked"))
+    }) {
+        Ok(stderr) => stderr,
+        Err(error) => return Err(HelperFailure {
+            message: format!("Mask inference stderr exceeded limit or could not be read: {error}"),
+            retryable: false,
+        }),
+    };
     let write_error = write_error.lock().ok().and_then(|mut slot| slot.take());
     let text = String::from_utf8_lossy(&stderr);
     let detail = text
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
-        .map(str::trim)
-        .unwrap_or("");
+        .map(sanitize_helper_detail)
+        .unwrap_or_default();
     if !status.success() {
         let mut message = String::from("Mask inference worker exited");
         if let Some(code) = status.code() {
@@ -935,6 +954,32 @@ fn run_helper_once(
         stdout,
         stderr,
     })
+}
+
+#[cfg(not(feature = "onnx"))]
+fn read_capped(reader: &mut impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > limit {
+        return Err(std::io::Error::other("output limit exceeded"));
+    }
+    Ok(buf)
+}
+
+#[cfg(not(feature = "onnx"))]
+fn sanitize_helper_detail(detail: &str) -> String {
+    detail
+        .trim()
+        .chars()
+        .take(MAX_HELPER_DETAIL_CHARS)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 /// Runs the helper, retrying once after a broken pipe or lost worker.
@@ -983,6 +1028,22 @@ fn band(mask: &mut GrayImage, low: u8, high: u8) {
 #[cfg(all(test, not(feature = "onnx")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_detail_is_bounded_and_has_no_control_characters() {
+        let detail = sanitize_helper_detail("bad\u{1b}[31m\nmessage");
+        assert_eq!(detail, "bad [31m message");
+
+        let long = "x".repeat(MAX_HELPER_DETAIL_CHARS + 1);
+        assert_eq!(sanitize_helper_detail(&long).chars().count(), MAX_HELPER_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn helper_output_reader_rejects_over_limit_output() {
+        let mut input = &b"12345"[..];
+        let error = read_capped(&mut input, 4).unwrap_err();
+        assert_eq!(error.to_string(), "output limit exceeded");
+    }
 
     #[test]
     fn a_worker_that_exits_early_reports_its_stderr() {

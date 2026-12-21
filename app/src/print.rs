@@ -1,9 +1,9 @@
 //! The print on the canvas (IMPLEMENTATION.md §4.1–§4.3, §4.10; ported from
 //! `windows/src/ui/canvas/print.rs`): the caption over the photograph
-//! (`Caption.swift`), the label under it (`PrintLabel.swift`) with the
+//! the caption, label under it, with the
 //! paper lock, the trim marks beside its corners that start cropping
-//! (`SmallStates.swift`), and while cropping the straightening dial in the
-//! label's place (`Crop.swift`).
+//! small states, and while cropping the straightening dial in the
+//! label's place.
 //!
 //! Geometry is pure (DIPs, window coordinates) and unit-tested; painting
 //! shapes words with GPUI's text system in the sheet's inks (`sheet.rs`) and
@@ -25,7 +25,7 @@ use crate::theme_gpui::{hex, hex_alpha};
 pub const MARGIN: f64 = 48.0;
 pub const CAPTION_BAND: f64 = 82.0;
 /// The print label lives in the develop rail now; the print runs to the
-/// status line (`NegsApp.swift`'s `labelBand = 0`).
+/// status line (`labelBand = 0`).
 pub const LABEL_BAND: f64 = 0.0;
 /// Cropping keeps its dial under the frame, so its place reserves the band.
 const CROP_LABEL_BAND: f64 = 68.0;
@@ -242,7 +242,7 @@ pub struct PrintWords {
 
 /// The label's words in order (`kind` is "printed on", "always printed
 /// on" or the scanning note).
-/// Mac parity: the canvas label's words, drawn once the band has room.
+/// Canvas label words, drawn once band has room.
 #[allow(dead_code)]
 pub fn label_kind(words: &PrintWords) -> &'static str {
     if words.scanning {
@@ -738,7 +738,7 @@ fn strike(
 /// The label under `print`: "Film ⌄ printed on Paper ⌄", on one row when
 /// both fit under the print, else two, the paper's free to run past the
 /// print to the canvas's margin. Returns where its names and the lock are.
-/// Mac parity: the label under the print, for a canvas band that has room.
+/// Label under print, for canvas band that has room.
 #[allow(dead_code)]
 pub fn paint_label(
     p: &mut Painter,

@@ -219,7 +219,6 @@ fn drop_empty_strings(exif: &mut Exif) {
     }
 }
 
-
 /// Read the metadata of `path`. Best effort: returns `None` if the file
 /// has no metadata or it can't be read, and never panics (rawler's
 /// metadata parsers aren't panic-free, and the GUI calls this on its UI
@@ -266,8 +265,8 @@ fn read_metadata_bytes_impl(bytes: &[u8]) -> Option<ImageMetadata> {
         }
     }
     let src = rawler::rawsource::RawSource::new_from_slice(bytes);
-    if let Ok(raw) = rawler::get_decoder(&src)
-        .and_then(|d| d.raw_metadata(&src, &RawDecodeParams::default()))
+    if let Ok(raw) =
+        rawler::get_decoder(&src).and_then(|d| d.raw_metadata(&src, &RawDecodeParams::default()))
     {
         let container = raw_container_metadata(bytes).unwrap_or_default();
         let non_empty = |s: String| Some(s).filter(|s| !s.trim().is_empty());
@@ -390,7 +389,10 @@ mod policy_tests {
     use super::*;
 
     fn located() -> ImageMetadata {
-        let mut metadata = ImageMetadata { make: Some("Nikon".into()), ..Default::default() };
+        let mut metadata = ImageMetadata {
+            make: Some("Nikon".into()),
+            ..Default::default()
+        };
         metadata.exif.gps = Some(rawler::exif::ExifGPS {
             gps_version_id: Some([2, 3, 0, 0]),
             gps_latitude_ref: Some("N".into()),

@@ -32,7 +32,7 @@ pub use command::{BorderChange, EditChoice, Effect, NegativeAction, RowAction, T
 #[allow(unused_imports)]
 pub use facts::{Brightness, ColorFilters, InspectorFacts, NegativeFacts, Params, Prefs};
 #[allow(unused_imports)]
-pub use order::{arrange, blocks, sections, storing, tabs as tab_order};
+pub use order::{arrange, blocks, panel_tab, sections, storing, storing_panel_tab, tabs as tab_order};
 #[allow(unused_imports)]
 pub use output::{BorderWidth, COLOR_SPACES, OutputFormat, PROPHOTO, PROPHOTO_FALLBACK, QUALITY_RANGE, percent};
 #[allow(unused_imports)]

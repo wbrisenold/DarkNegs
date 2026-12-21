@@ -6,7 +6,9 @@
 //! `ui::compare`.
 
 use super::*;
-use crate::compare::{self as rules, Comparison, Layout, Origin, OriginalMode, OriginalReference, Side};
+use crate::compare::{
+    self as rules, Comparison, Layout, Origin, OriginalMode, OriginalReference, Side,
+};
 use negs_library::Item;
 
 /// What the open photograph's picture is made from: its develop's
@@ -34,7 +36,14 @@ impl Shown {
 
     /// `rgba` (width × height) cropped to `pixels` and straightened by the
     /// crop's angle (degrees, as the canvas turns it), mirrored, then turned.
-    fn of(rgba: &[u8], width: u32, height: u32, pixels: Option<(crate::crop::Rect, f64)>, orientation: crate::crop::Orientation, wide: bool) -> Option<Shown> {
+    fn of(
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+        pixels: Option<(crate::crop::Rect, f64)>,
+        orientation: crate::crop::Orientation,
+        wide: bool,
+    ) -> Option<Shown> {
         // Read in place: a develop is 100 MB.
         let source = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(width, height, rgba)?;
         let image = match pixels {
@@ -45,10 +54,16 @@ impl Shown {
                 let w = (r.width.round() as u32).clamp(1, width - x);
                 let h = (r.height.round() as u32).clamp(1, height - y);
                 let stride = width as usize * 4;
-                let rows = (y as usize..(y + h) as usize).flat_map(|row| rgba[row * stride + x as usize * 4..][..w as usize * 4].iter().copied());
+                let rows = (y as usize..(y + h) as usize).flat_map(|row| {
+                    rgba[row * stride + x as usize * 4..][..w as usize * 4]
+                        .iter()
+                        .copied()
+                });
                 image::RgbaImage::from_raw(w, h, rows.collect())?
             }
-            None if width.max(height) > MAX_SHOWN && width.max(height) / 2 >= MAX_SHOWN * 3 / 4 => halved(&source),
+            None if width.max(height) > MAX_SHOWN && width.max(height) / 2 >= MAX_SHOWN * 3 / 4 => {
+                halved(&source)
+            }
             None => image::RgbaImage::from_raw(width, height, rgba.to_vec())?,
         };
         // Halved while that keeps three quarters of the size wanted: a
@@ -68,19 +83,32 @@ impl Shown {
         let (w, h) = image.dimensions();
         let image = if w.max(h) > MAX_SHOWN {
             let scale = MAX_SHOWN as f64 / w.max(h) as f64;
-            image::imageops::resize(&image, ((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1), image::imageops::FilterType::Triangle)
+            image::imageops::resize(
+                &image,
+                ((w as f64 * scale).round() as u32).max(1),
+                ((h as f64 * scale).round() as u32).max(1),
+                image::imageops::FilterType::Triangle,
+            )
         } else {
             image
         };
         let (width, height) = image.dimensions();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(Shown { rgba: Arc::new(image.into_raw()), width, height, wide, id })
+        Some(Shown {
+            rgba: Arc::new(image.into_raw()),
+            width,
+            height,
+            wide,
+            id,
+        })
     }
 }
 
 /// `image` at half its size, each pixel the mean of four.
-fn halved<C: std::ops::Deref<Target = [u8]>>(image: &image::ImageBuffer<image::Rgba<u8>, C>) -> image::RgbaImage {
+fn halved<C: std::ops::Deref<Target = [u8]>>(
+    image: &image::ImageBuffer<image::Rgba<u8>, C>,
+) -> image::RgbaImage {
     let (width, height) = image.dimensions();
     let (w, h) = ((width / 2).max(1), (height / 2).max(1));
     let source: &[u8] = image.as_raw();
@@ -104,16 +132,28 @@ fn halved<C: std::ops::Deref<Target = [u8]>>(image: &image::ImageBuffer<image::R
 /// The crop `r` (pixels) of `image` straightened by `angle` degrees about
 /// the photograph's centre, as the canvas's shader samples it: each pixel
 /// of the crop reads the photograph turned back by the angle.
-fn straightened<C: std::ops::Deref<Target = [u8]>>(image: &image::ImageBuffer<image::Rgba<u8>, C>, r: crate::crop::Rect, angle: f64) -> image::RgbaImage {
+fn straightened<C: std::ops::Deref<Target = [u8]>>(
+    image: &image::ImageBuffer<image::Rgba<u8>, C>,
+    r: crate::crop::Rect,
+    angle: f64,
+) -> image::RgbaImage {
     let (width, height) = image.dimensions();
-    let (w, h) = ((r.width.round() as u32).max(1), (r.height.round() as u32).max(1));
+    let (w, h) = (
+        (r.width.round() as u32).max(1),
+        (r.height.round() as u32).max(1),
+    );
     let (s, k) = angle.to_radians().sin_cos();
     let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
     let (max_x, max_y) = ((width.max(1) - 1) as f64, (height.max(1) - 1) as f64);
     image::RgbaImage::from_fn(w, h, |x, y| {
         let (dx, dy) = (r.x + x as f64 + 0.5 - cx, r.y + y as f64 + 0.5 - cy);
         let (gx, gy) = (cx + dx * k + dy * s - 0.5, cy - dx * s + dy * k - 0.5);
-        image::imageops::interpolate_bilinear(image, gx.clamp(0.0, max_x) as f32, gy.clamp(0.0, max_y) as f32).unwrap_or(image::Rgba([0, 0, 0, 255]))
+        image::imageops::interpolate_bilinear(
+            image,
+            gx.clamp(0.0, max_x) as f32,
+            gy.clamp(0.0, max_y) as f32,
+        )
+        .unwrap_or(image::Rgba([0, 0, 0, 255]))
     })
 }
 
@@ -184,7 +224,11 @@ impl Model {
 
     /// The title bar's Compare word, the C key and View › Compare.
     pub fn compare_word(&self) -> (bool, String) {
-        rules::word(&self.compare_selection(), &|i| self.frame_number(i), self.can_compare())
+        rules::word(
+            &self.compare_selection(),
+            &|i| self.frame_number(i),
+            self.can_compare(),
+        )
     }
 
     pub fn can_toggle_compare(&self) -> bool {
@@ -208,16 +252,34 @@ impl Model {
         if !self.can_compare() || first == second || self.comparison().is_some() {
             return;
         }
-        let current = if origin == Origin::Grid { self.shelf.selection.current().cloned() } else { self.library_item() };
-        let edited = if current.as_ref() == Some(&second) { second.clone() } else { first.clone() };
-        self.begin_compare(Comparison::new(Side::Photo(first.clone()), Side::Photo(second), edited == first, origin), edited);
+        let current = if origin == Origin::Grid {
+            self.shelf.selection.current().cloned()
+        } else {
+            self.library_item()
+        };
+        let edited = if current.as_ref() == Some(&second) {
+            second.clone()
+        } else {
+            first.clone()
+        };
+        self.begin_compare(
+            Comparison::new(
+                Side::Photo(first.clone()),
+                Side::Photo(second),
+                edited == first,
+                origin,
+            ),
+            edited,
+        );
     }
 
     /// The open photograph against its original: developed first, side by
     /// side; on a split line the original is left of the line, as on the
     /// Mac's (`startSplit`).
     pub fn compare_with_original(&mut self, layout: Layout) {
-        let Some(item) = self.library_item() else { return };
+        let Some(item) = self.library_item() else {
+            return;
+        };
         if !self.can_compare() || self.comparison().is_some() {
             return;
         }
@@ -229,7 +291,10 @@ impl Model {
     }
 
     fn begin_compare(&mut self, comparison: Comparison, edited: Item) {
-        crate::trace::event("compare_begin", || json!({"developed": self.image.is_some(), "kept": self.kept.as_ref().is_some_and(|k| k.generation == self.source_generation)}));
+        crate::trace::event(
+            "compare_begin",
+            || json!({"developed": self.image.is_some(), "kept": self.kept.as_ref().is_some_and(|k| k.generation == self.source_generation)}),
+        );
         self.end_tray(true);
         self.hold_original(false);
         let original = comparison.against_original();
@@ -302,7 +367,9 @@ impl Model {
     /// A click on a photograph edits it instead; the one edited until now
     /// keeps its last develop on its side.
     pub fn activate_compared(&mut self, first: bool) {
-        let Some(c) = &mut self.compare.comparison else { return };
+        let Some(c) = &mut self.compare.comparison else {
+            return;
+        };
         if c.active_first == first {
             return;
         }
@@ -331,11 +398,16 @@ impl Model {
 
     /// ← →: the second photograph steps through the shown ones, skipping the first.
     pub fn step_compared(&mut self, offset: isize) {
-        let Some(c) = self.comparison().cloned() else { return };
+        let Some(c) = self.comparison().cloned() else {
+            return;
+        };
         if c.against_original() {
             return;
         }
-        let Some(next) = rules::step(c.second.item(), c.first.item(), &self.shown_items(), offset) else { return };
+        let Some(next) = rules::step(c.second.item(), c.first.item(), &self.shown_items(), offset)
+        else {
+            return;
+        };
         let edited_stepped = !c.active_first;
         if let Some(c) = &mut self.compare.comparison {
             c.second = Side::Photo(next.clone());
@@ -350,7 +422,9 @@ impl Model {
 
     /// The side that isn't open: the original, or another photograph to develop.
     fn prepare_compared(&mut self) {
-        let Some(c) = self.comparison().cloned() else { return };
+        let Some(c) = self.comparison().cloned() else {
+            return;
+        };
         self.prepare_open_stand_in();
         let side = c.inactive().clone();
         let Side::Photo(item) = side else { return };
@@ -361,11 +435,18 @@ impl Model {
         self.compare.other = Some((item.clone(), kept.clone()));
         self.compare.request += 1;
         let request = self.compare.request;
-        let Some((state, needs_match)) = self.compared_state(&item) else { return };
+        let Some((state, needs_match)) = self.compared_state(&item) else {
+            return;
+        };
         if kept.is_none() {
             self.load_compared_stand_in(&item, &state, StandInFor::Other(request));
         }
-        self.compare.waiting = Some(Waiting { item, state, needs_match, request });
+        self.compare.waiting = Some(Waiting {
+            item,
+            state,
+            needs_match,
+            request,
+        });
         self.pump_compared();
     }
 
@@ -377,7 +458,10 @@ impl Model {
         let library = self.shelf.library.as_ref()?;
         let limit = self.prefs.limits_preview();
         let raw = is_raw(&item.photo);
-        let matchable = |s: &EditState| s.brightness_match.is_some() && (raw || json::string(s.value("io.input_interpretation.mode")) == "auto");
+        let matchable = |s: &EditState| {
+            s.brightness_match.is_some()
+                && (raw || json::string(s.value("io.input_interpretation.mode")) == "auto")
+        };
         let (stored, solved) = match library.export_edits(item) {
             Some(stored) => (stored.state, stored.match_solved),
             None => {
@@ -396,7 +480,9 @@ impl Model {
     /// made, as the photo view shows one (`openPicture`): never the picture
     /// of the photograph open before it.
     fn prepare_open_stand_in(&mut self) {
-        let Some(open) = self.library_item() else { return };
+        let Some(open) = self.library_item() else {
+            return;
+        };
         // Developed, it shows its develop (`compared_open`), made ahead
         // while compare is offered (`prepare_compared_open`).
         if self.open_picture().is_some() || self.open_developed() {
@@ -410,15 +496,29 @@ impl Model {
     /// (`load(_ other:)`): its last develop if kept, else its developed
     /// thumbnail, else the camera's preview.
     fn load_compared_stand_in(&self, item: &Item, state: &EditState, target: StandInFor) {
-        let (kept, thumbnail) = (self.kept_key(item), self.filed_key(crate::edited_store::thumbnails(), item));
-        let (crop, orientation, photo, item) = (state.crop, state.orientation(), item.photo.clone(), item.clone());
+        let (kept, thumbnail) = (
+            self.kept_key(item),
+            self.filed_key(crate::edited_store::thumbnails(), item),
+        );
+        let (crop, orientation, photo, item) = (
+            state.crop,
+            state.orientation(),
+            item.photo.clone(),
+            item.clone(),
+        );
         // A develop to an Image Size is cropped by the helper already.
         let cropped_render = state::size_mode(&state.params) == state::SizeMode::LongestSide && crop.cropped();
         // Pictures leave the CPU once on the GPU: these are read as pixels.
-        let as_shown = move |(rgba, width, height): (Vec<u8>, u32, u32), wide: bool, crop_it: bool| {
-            let pixels = (crop_it && crop.cropped()).then(|| (crop.pixels(Size::new(width as f64, height as f64)), crop.angle));
-            Shown::of(&rgba, width, height, pixels, orientation, wide)
-        };
+        let as_shown =
+            move |(rgba, width, height): (Vec<u8>, u32, u32), wide: bool, crop_it: bool| {
+                let pixels = (crop_it && crop.cropped()).then(|| {
+                    (
+                        crop.pixels(Size::new(width as f64, height as f64)),
+                        crop.angle,
+                    )
+                });
+                Shown::of(&rgba, width, height, pixels, orientation, wide)
+            };
         #[cfg(test)]
         let background = host::testing::background();
         std::thread::spawn(move || {
@@ -426,18 +526,31 @@ impl Model {
             let _background = background;
             let shown = kept
                 .and_then(|(key, loose)| KeptDevelop::pixels(&key, loose.as_deref()))
-                .and_then(|(rgba, w, h, space, _)| as_shown((rgba, w, h), crate::picture::is_wide(&space), !cropped_render))
+                .and_then(|(rgba, w, h, space, _)| {
+                    as_shown(
+                        (rgba, w, h),
+                        crate::picture::is_wide(&space),
+                        !cropped_render,
+                    )
+                })
                 .map(|shown| (shown, "kept"))
                 .or_else(|| {
                     // Finished: cropped, turned and bordered.
-                    let (rgba, w, h) = thumbnail.and_then(|(key, loose)| stand_in_pixels(&key, loose.as_deref()))?;
-                    Some((Shown::of(&rgba, w, h, None, Default::default(), false)?, "thumbnail"))
+                    let (rgba, w, h) = thumbnail
+                        .and_then(|(key, loose)| stand_in_pixels(&key, loose.as_deref()))?;
+                    Some((
+                        Shown::of(&rgba, w, h, None, Default::default(), false)?,
+                        "thumbnail",
+                    ))
                 })
                 .or_else(|| {
                     let (rgba, w, h, _, _) = crate::thumbnail::placeholder_pixels(&photo)?;
                     Some((as_shown((rgba, w, h), false, true)?, "embedded"))
                 });
-            crate::trace::event("compare_stand_in", || json!({"for": format!("{target:?}"), "shown": shown.as_ref().map(|(_, kind)| *kind)}));
+            crate::trace::event(
+                "compare_stand_in",
+                || json!({"for": format!("{target:?}"), "shown": shown.as_ref().map(|(_, kind)| *kind)}),
+            );
             let Some((shown, _)) = shown else { return };
             host::post(move |model: &mut Model| {
                 match target {
@@ -475,11 +588,21 @@ impl Model {
         if self.compare.comparison.is_none() || !self.preview_current || self.matching_brightness || self.compare.waiting.is_none() {
             return;
         }
-        let Some(Waiting { item, state, needs_match, request }) = self.compare.waiting.take() else { return };
+        let Some(Waiting {
+            item,
+            state,
+            needs_match,
+            request,
+        }) = self.compare.waiting.take()
+        else {
+            return;
+        };
         if request != self.compare.request {
             return;
         }
-        let Some(paths) = self.engine_paths().cloned() else { return };
+        let Some(paths) = self.engine_paths().cloned() else {
+            return;
+        };
         let engine = match &self.compare.engine {
             Some(engine) => engine.clone(),
             None => match EngineClient::start(paths) {
@@ -493,7 +616,10 @@ impl Model {
         };
         let solving = self.solving();
         let space = self.preview_space().to_string();
-        crate::trace::event("compare_develop", || json!({"item": item.photo, "request": request, "match": needs_match}));
+        crate::trace::event(
+            "compare_develop",
+            || json!({"item": item.photo, "request": request, "match": needs_match}),
+        );
         #[cfg(test)]
         let background = host::testing::background();
         std::thread::spawn(move || {
@@ -502,7 +628,16 @@ impl Model {
             let generation = 2_000_000_000 + request;
             // Unmatched if the solve fails, as the photograph would open.
             let state = if needs_match {
-                super::batch::solve_match(&engine, &item.photo, &state, true, &solving, generation, "compare").map_or(state, |(solved, _)| solved)
+                super::batch::solve_match(
+                    &engine,
+                    &item.photo,
+                    &state,
+                    true,
+                    &solving,
+                    generation,
+                    "compare",
+                )
+                .map_or(state, |(solved, _)| solved)
             } else {
                 state
             };
@@ -526,14 +661,27 @@ impl Model {
             });
             let result = receiver.recv().map_err(|_| anyhow!("The helper stopped")).and_then(|r| r);
             crate::trace::event("compare_developed", || match &result {
-                Ok((_, r)) => json!({"request": request, "width": r["width"], "height": r["height"], "matched": state.brightness_match.as_ref().and_then(|m| m.ev)}),
+                Ok((_, r)) => {
+                    json!({"request": request, "width": r["width"], "height": r["height"], "matched": state.brightness_match.as_ref().and_then(|m| m.ev)})
+                }
                 Err(error) => json!({"request": request, "error": format!("{error:#}")}),
             });
             let shown = result.ok().and_then(|(_, r)| {
                 let rgba = std::fs::read(&buffer).ok()?;
-                let (w, h) = (json::number(&r["width"]) as u32, json::number(&r["height"]) as u32);
-                let pixels = (!cropped_render && crop.cropped()).then(|| (crop.pixels(Size::new(w as f64, h as f64)), crop.angle));
-                Shown::of(&rgba, w, h, pixels, state.orientation(), crate::picture::is_wide(json::string(&r["display_color_space"])))
+                let (w, h) = (
+                    json::number(&r["width"]) as u32,
+                    json::number(&r["height"]) as u32,
+                );
+                let pixels = (!cropped_render && crop.cropped())
+                    .then(|| (crop.pixels(Size::new(w as f64, h as f64)), crop.angle));
+                Shown::of(
+                    &rgba,
+                    w,
+                    h,
+                    pixels,
+                    state.orientation(),
+                    crate::picture::is_wide(json::string(&r["display_color_space"])),
+                )
             });
             let _ = std::fs::remove_file(&buffer);
             host::post(move |model: &mut Model| model.compared_developed(request, item, shown));
@@ -557,7 +705,14 @@ impl Model {
     /// The commands Compare's own helper was sent, in order.
     #[cfg(test)]
     pub fn compare_commands(&self) -> Vec<String> {
-        self.compare.engine.as_ref().map_or_else(Vec::new, |e| e.commands.lock().unwrap().iter().map(|c| json::string(&c["command"]).to_string()).collect())
+        self.compare.engine.as_ref().map_or_else(Vec::new, |e| {
+            e.commands
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|c| json::string(&c["command"]).to_string())
+                .collect()
+        })
     }
 
     /// Compare's helper, once compare is left.
@@ -573,7 +728,9 @@ impl Model {
     /// Made off the UI thread (a develop is cropped, turned and scaled down
     /// in about a second): the picture last made shows until then.
     pub fn compared_open(&mut self) -> Option<Shown> {
-        let Some((key, job)) = self.open_shown_job() else { return self.open_picture() };
+        let Some((key, job)) = self.open_shown_job() else {
+            return self.open_picture();
+        };
         if self.compare.making.as_ref() != Some(&key) {
             self.compare.making = Some(key.clone());
             #[cfg(test)]
@@ -583,7 +740,10 @@ impl Model {
                 let _background = background;
                 let started = std::time::Instant::now();
                 let shown = job();
-                crate::trace::event("compare_open_made", || json!({"ms": started.elapsed().as_secs_f64() * 1000.0, "size": shown.as_ref().map(|s| [s.width, s.height])}));
+                crate::trace::event(
+                    "compare_open_made",
+                    || json!({"ms": started.elapsed().as_secs_f64() * 1000.0, "size": shown.as_ref().map(|s| [s.width, s.height])}),
+                );
                 host::post(move |model: &mut Model| model.compared_open_made(key, shown));
             });
         }
@@ -609,21 +769,43 @@ impl Model {
         if self.comparison().is_some() || !self.open_developed() {
             return false;
         }
-        let Some(open) = self.library_item() else { return false };
+        let Some(open) = self.library_item() else {
+            return false;
+        };
         // The one `compare` edits: the current photograph if it's the second.
-        let current = if in_grid { self.shelf.selection.current() } else { Some(&open) };
-        let edits_open = |first: &Item, second: &Item| *(if current == Some(second) { second } else { first }) == open;
-        let offered = self.compare.offered.as_ref().filter(|o| o.enabled).is_some_and(|o| match &o.pair {
-            Some((first, second)) => edits_open(first, second),
-            None => o.with_original,
-        });
+        let current = if in_grid {
+            self.shelf.selection.current()
+        } else {
+            Some(&open)
+        };
+        let edits_open = |first: &Item, second: &Item| {
+            *(if current == Some(second) {
+                second
+            } else {
+                first
+            }) == open
+        };
+        let offered = self
+            .compare
+            .offered
+            .as_ref()
+            .filter(|o| o.enabled)
+            .is_some_and(|o| match &o.pair {
+                Some((first, second)) => edits_open(first, second),
+                None => o.with_original,
+            });
         // Two selected, counted before they are put in order.
         offered || self.shelf.selection.selected().len() == 2 && self.compare_word().0 && matches!(self.compare_selection().as_slice(), [first, second] if edits_open(first, second))
     }
 
     /// The open photograph's picture to make ahead of compare, and what
     /// it's made from; None once it's made or being made.
-    pub fn open_job_ahead(&mut self) -> Option<(OpenKey, impl FnOnce() -> Option<Shown> + Send + 'static + use<>)> {
+    pub fn open_job_ahead(
+        &mut self,
+    ) -> Option<(
+        OpenKey,
+        impl FnOnce() -> Option<Shown> + Send + 'static + use<>,
+    )> {
         let (key, job) = self.open_shown_job()?;
         if self.compare.making.as_ref() == Some(&key) {
             return None;
@@ -647,18 +829,42 @@ impl Model {
 
     /// What the open photograph's picture would be made from now, and the
     /// making; None while the one shown is current.
-    fn open_shown_job(&self) -> Option<((u64, u64, String), impl FnOnce() -> Option<Shown> + Send + 'static + use<>)> {
+    fn open_shown_job(
+        &self,
+    ) -> Option<(
+        (u64, u64, String),
+        impl FnOnce() -> Option<Shown> + Send + 'static + use<>,
+    )> {
         let orientation = self.state.orientation();
         let crop = self.state.crop;
         let cropped_render = self.size_mode() == state::SizeMode::LongestSide && crop.cropped();
-        let kept = self.kept.as_ref().filter(|k| k.generation == self.source_generation)?;
-        let key = (kept.generation, kept.revision, format!("{crop:?}{orientation:?}"));
+        let kept = self
+            .kept
+            .as_ref()
+            .filter(|k| k.generation == self.source_generation)?;
+        let key = (
+            kept.generation,
+            kept.revision,
+            format!("{crop:?}{orientation:?}"),
+        );
         if self.compare.shown_key.as_ref() == Some(&key) {
             return None;
         }
-        let pixels = (!cropped_render && crop.cropped()).then(|| (crop.pixels(Size::new(kept.width as f64, kept.height as f64)), crop.angle));
-        let (rgba, width, height, wide) = (kept.pixels.clone(), kept.width, kept.height, crate::picture::is_wide(&kept.space));
-        Some((key, move || Shown::of(&rgba, width, height, pixels, orientation, wide)))
+        let pixels = (!cropped_render && crop.cropped()).then(|| {
+            (
+                crop.pixels(Size::new(kept.width as f64, kept.height as f64)),
+                crop.angle,
+            )
+        });
+        let (rgba, width, height, wide) = (
+            kept.pixels.clone(),
+            kept.width,
+            kept.height,
+            crate::picture::is_wide(&kept.space),
+        );
+        Some((key, move || {
+            Shown::of(&rgba, width, height, pixels, orientation, wide)
+        }))
     }
 
     pub fn compared_open_made(&mut self, key: OpenKey, shown: Option<Shown>) {
@@ -697,13 +903,29 @@ impl Model {
         let last = last.map(|(_, shown)| shown.clone());
         self.compare.making_original = Some(key.clone());
         let picture = picture.clone();
-        let pixels = crop.cropped().then(|| (crop.pixels(Size::new(picture.width as f64, picture.height as f64)), crop.angle));
+        let pixels = crop.cropped().then(|| {
+            (
+                crop.pixels(Size::new(picture.width as f64, picture.height as f64)),
+                crop.angle,
+            )
+        });
         #[cfg(test)]
         let background = host::testing::background();
         std::thread::spawn(move || {
             #[cfg(test)]
             let _background = background;
-            let shown = picture.with_pixels(|rgba| Shown::of(rgba, picture.width, picture.height, pixels, orientation, picture.wide)).flatten();
+            let shown = picture
+                .with_pixels(|rgba| {
+                    Shown::of(
+                        rgba,
+                        picture.width,
+                        picture.height,
+                        pixels,
+                        orientation,
+                        picture.wide,
+                    )
+                })
+                .flatten();
             host::post(move |model: &mut Model| model.compared_original_made(key, shown));
         });
         last
@@ -796,13 +1018,28 @@ impl Model {
     /// Portra Endura"), from its sidecar unless it's open; no paper when the
     /// film is scanned.
     pub fn compared_stocks(&self, item: &Item) -> (String, Option<String>) {
-        let name = |id: &str, paper: bool| self.stocks.iter().find(|s| s.paper == paper && s.id == id).map_or_else(|| id.to_string(), |s| s.name.clone());
+        let name = |id: &str, paper: bool| {
+            self.stocks
+                .iter()
+                .find(|s| s.paper == paper && s.id == id)
+                .map_or_else(|| id.to_string(), |s| s.name.clone())
+        };
         let (film, paper, scanning) = if self.library_item().as_ref() == Some(item) {
-            (self.state.film.clone(), self.state.paper.clone(), json::boolean(self.value("io.scan_film")))
+            (
+                self.state.film.clone(),
+                self.state.paper.clone(),
+                json::boolean(self.value("io.scan_film")),
+            )
         } else {
-            let Some(library) = &self.shelf.library else { return Default::default() };
-            let (stored, _) = library.thumbnail_state(item).unwrap_or_else(|| (library.unedited_state(), false));
-            let Ok(state) = library_map::from_library(&stored, false) else { return Default::default() };
+            let Some(library) = &self.shelf.library else {
+                return Default::default();
+            };
+            let (stored, _) = library
+                .thumbnail_state(item)
+                .unwrap_or_else(|| (library.unedited_state(), false));
+            let Ok(state) = library_map::from_library(&stored, false) else {
+                return Default::default();
+            };
             let scanning = json::boolean(state.value("io.scan_film"));
             (state.film, state.paper, scanning)
         };
@@ -813,10 +1050,27 @@ impl Model {
     /// it's in, or itself.
     pub fn compare_offer(&self, item: &Item, in_grid: bool) -> rules::Offer {
         let selected = self.compare_selection();
-        let targets = if selected.contains(item) { selected } else { vec![item.clone()] };
-        let current = if in_grid { self.shelf.selection.current().cloned() } else { self.library_item() };
-        let with_original = !in_grid && self.library_item().as_ref() == Some(item) && self.image.is_some();
-        rules::offer(&targets, current.as_ref(), item, &|i| self.frame_number(i), self.can_compare(), with_original, self.original_word())
+        let targets = if selected.contains(item) {
+            selected
+        } else {
+            vec![item.clone()]
+        };
+        let current = if in_grid {
+            self.shelf.selection.current().cloned()
+        } else {
+            self.library_item()
+        };
+        let with_original =
+            !in_grid && self.library_item().as_ref() == Some(item) && self.image.is_some();
+        rules::offer(
+            &targets,
+            current.as_ref(),
+            item,
+            &|i| self.frame_number(i),
+            self.can_compare(),
+            with_original,
+            self.original_word(),
+        )
     }
 
     /// The offer the context menu showed, for its command.
@@ -826,7 +1080,9 @@ impl Model {
 
     /// Acts on the offer the context menu showed; true if compare began.
     pub fn take_compare_offer(&mut self, origin: Origin) -> bool {
-        let Some(offer) = self.compare.offered.take().filter(|o| o.enabled) else { return false };
+        let Some(offer) = self.compare.offered.take().filter(|o| o.enabled) else {
+            return false;
+        };
         match offer.pair {
             Some((first, second)) => self.compare(first, second, origin),
             None if offer.with_original => {
@@ -841,13 +1097,21 @@ impl Model {
     /// The title bar's name while comparing two photographs: "A.NEF and B.NEF".
     pub fn compare_title(&self) -> Option<String> {
         let c = self.comparison()?;
-        let (Side::Photo(a), Side::Photo(b)) = (&c.first, &c.second) else { return None };
-        Some(format!("{} and {}", super::file_name(&a.photo), super::file_name(&b.photo)))
+        let (Side::Photo(a), Side::Photo(b)) = (&c.first, &c.second) else {
+            return None;
+        };
+        Some(format!(
+            "{} and {}",
+            super::file_name(&a.photo),
+            super::file_name(&b.photo)
+        ))
     }
 
     /// The status line's words in compare: the two, by number and stock.
     pub fn compare_summary(&self) -> String {
-        let Some(c) = self.comparison() else { return String::new() };
+        let Some(c) = self.comparison() else {
+            return String::new();
+        };
         let name = |side: &Side| match side {
             Side::Original(_) => self.original_word().to_string(),
             Side::Photo(item) => self.frame_number(item),
@@ -861,21 +1125,40 @@ impl Model {
 /// The camera's JPEG laid over the RAW's frame (`width` × `height`), so it
 /// lines up with the developed image: one of the same shape (within 1%) is
 /// stretched to it, another sits centred on black.
-pub fn over_frame(rgba: &[u8], width: u32, height: u32, frame: (u32, u32)) -> Option<(Vec<u8>, u32, u32)> {
+pub fn over_frame(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    frame: (u32, u32),
+) -> Option<(Vec<u8>, u32, u32)> {
     let picture = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
     let aspect = frame.0 as f64 / frame.1.max(1) as f64;
     let long = width.max(height) as f64;
     let out = if aspect >= 1.0 { (long as u32, (long / aspect).round() as u32) } else { ((long * aspect).round() as u32, long as u32) };
     let same = ((width as f64 / height as f64) / aspect - 1.0).abs() < 0.01;
     if same {
-        let resized = image::imageops::resize(&picture, out.0.max(1), out.1.max(1), image::imageops::FilterType::Triangle);
+        let resized = image::imageops::resize(
+            &picture,
+            out.0.max(1),
+            out.1.max(1),
+            image::imageops::FilterType::Triangle,
+        );
         return Some((resized.into_raw(), out.0, out.1));
     }
     let scale = (out.0 as f64 / width as f64).min(out.1 as f64 / height as f64);
-    let (w, h) = (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1));
+    let (w, h) = (
+        ((width as f64 * scale).round() as u32).max(1),
+        ((height as f64 * scale).round() as u32).max(1),
+    );
     let resized = image::imageops::resize(&picture, w, h, image::imageops::FilterType::Triangle);
-    let mut canvas = image::RgbaImage::from_pixel(out.0.max(1), out.1.max(1), image::Rgba([0, 0, 0, 255]));
-    image::imageops::overlay(&mut canvas, &resized, ((out.0 - w.min(out.0)) / 2) as i64, ((out.1 - h.min(out.1)) / 2) as i64);
+    let mut canvas =
+        image::RgbaImage::from_pixel(out.0.max(1), out.1.max(1), image::Rgba([0, 0, 0, 255]));
+    image::imageops::overlay(
+        &mut canvas,
+        &resized,
+        ((out.0 - w.min(out.0)) / 2) as i64,
+        ((out.1 - h.min(out.1)) / 2) as i64,
+    );
     Some((canvas.into_raw(), out.0, out.1))
 }
 
@@ -889,7 +1172,12 @@ mod tests {
     fn compare_straightens_the_crop() {
         let (w, h) = (4u32, 2u32);
         let rgba: Vec<u8> = (0..w * h).flat_map(|i| [i as u8 * 10, 0, 0, 255]).collect();
-        let rect = crate::crop::Rect { x: 0.0, y: 0.0, width: 2.0, height: 1.0 };
+        let rect = crate::crop::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 2.0,
+            height: 1.0,
+        };
         let plain = Shown::of(&rgba, w, h, Some((rect, 0.0)), Default::default(), false).unwrap();
         assert_eq!((plain.width, plain.height, plain.rgba[0], plain.rgba[4]), (2, 1, 0, 10));
         let turned = Shown::of(&rgba, w, h, Some((rect, 180.0)), Default::default(), false).unwrap();
@@ -908,10 +1196,37 @@ mod tests {
         let shown = Shown::of(&rgba, w, h, None, Default::default(), false).unwrap();
         assert_eq!((shown.width, shown.height), (MAX_SHOWN, 2));
         assert_eq!(&shown.rgba[..4], &[151, 0, 0, 255]);
-        let cropped = Shown::of(&rgba, w, h, Some((crate::crop::Rect { x: 1.0, y: 0.0, width: (w - 2) as f64, height: 4.0 }, 0.0)), Default::default(), false).unwrap();
-        assert_eq!((cropped.width, cropped.height, cropped.rgba[0]), (MAX_SHOWN - 1, 2, 151));
+        let cropped = Shown::of(
+            &rgba,
+            w,
+            h,
+            Some((
+                crate::crop::Rect {
+                    x: 1.0,
+                    y: 0.0,
+                    width: (w - 2) as f64,
+                    height: 4.0,
+                },
+                0.0,
+            )),
+            Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (cropped.width, cropped.height, cropped.rgba[0]),
+            (MAX_SHOWN - 1, 2, 151)
+        );
         let (w, h) = (MAX_SHOWN + 100, 2u32);
-        let shown = Shown::of(&vec![9u8; (w * h * 4) as usize], w, h, None, Default::default(), false).unwrap();
+        let shown = Shown::of(
+            &vec![9u8; (w * h * 4) as usize],
+            w,
+            h,
+            None,
+            Default::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!((shown.width, shown.rgba[0]), (MAX_SHOWN, 9));
     }
 }

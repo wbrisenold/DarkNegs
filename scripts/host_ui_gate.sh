@@ -23,15 +23,8 @@ raw_input="$session/input.${raw_photo##*.}"
 ln -s -- "$raw_photo" "$raw_input"
 
 export NEGS_PROFILE_DIR="$session/profile"
-export XDG_CONFIG_HOME="$session/config"
-export XDG_CACHE_HOME="$session/cache"
-export XDG_DATA_HOME="$session/data"
-export XDG_STATE_HOME="$session/state"
-export SPEKTRAFILM_BACKEND=wgpu
-export SPEKTRAFILM_REQUIRE_GPU=1
-export SPEKTRAFILM_ROOT="$root"
 
-"$root/app/target/release/Negs" "$raw_input" >"$session/out/app.log" 2>&1 &
+"$root/bin/negs" "$raw_input" >"$session/out/app.log" 2>&1 &
 app_pid=$!
 sleep "${NEGS_HOST_STARTUP_WAIT:-5}"
 kill -0 "$app_pid" || { echo "Host UI gate failed: app exited" >&2; tail -80 "$session/out/app.log" >&2; exit 1; }

@@ -9,9 +9,9 @@
 //! `NEGS_LIBRARY_SEEDS` (default 3) runs, `NEGS_LIBRARY_STEPS` (default 60)
 //! actions each, `NEGS_LIBRARY_SEED` a single seed.
 
-use negs_library::edits::{decode_edits, EditGroup};
-use negs_library::sidecar::{self, Patch, Sidecar, Tables, LATEST_DEFAULTS};
-use negs_library::{thumbnail, Config, EditState, Flag, FolderBin, Item, Json, Library, Outcome};
+use negs_library::edits::{EditGroup, decode_edits};
+use negs_library::sidecar::{self, LATEST_DEFAULTS, Patch, Sidecar, Tables};
+use negs_library::{Config, EditState, Flag, FolderBin, Item, Json, Library, Outcome, thumbnail};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -50,7 +50,11 @@ impl Random {
     }
     fn subset<T: Clone>(&mut self, items: &[T]) -> Vec<T> {
         let some: Vec<T> = items.iter().filter(|_| self.chance(0.5)).cloned().collect();
-        if some.is_empty() { vec![self.pick(items)] } else { some }
+        if some.is_empty() {
+            vec![self.pick(items)]
+        } else {
+            some
+        }
     }
 }
 
@@ -60,7 +64,14 @@ const SLIDERS: [&str; 3] = ["prep.contrast", "prep.highlights", "prep.shadows"];
 fn library(folder: &Path, bin: &Path, seed: u64, film: &str) -> Library {
     let mut library = Library::new(
         folder,
-        Config { data: data(), app: "test".into(), bin: Box::new(FolderBin::new(bin)), pairing: true, sidecars: true, id_seed: Some(seed) },
+        Config {
+            data: data(),
+            app: "test".into(),
+            bin: Box::new(FolderBin::new(bin)),
+            pairing: true,
+            sidecars: true,
+            id_seed: Some(seed),
+        },
     )
     .expect("open test library");
     let mut defaults = library.defaults().clone();
@@ -82,17 +93,31 @@ impl Snapshot {
         let mut files = BTreeMap::new();
         for entry in std::fs::read_dir(folder).expect("read test folder") {
             let entry = entry.expect("read test entry");
-            files.insert(entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).expect("read test file"));
+            files.insert(
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("read test file"),
+            );
         }
         let items = library.items();
         let summaries = items
             .iter()
             .map(|i| {
                 let s = library.summary(i);
-                format!("{} ★{} {:?}{} {:?}", library.name(i), s.rating, s.flag, if s.edited { " edited" } else { "" }, library.look(i))
+                format!(
+                    "{} ★{} {:?}{} {:?}",
+                    library.name(i),
+                    s.rating,
+                    s.flag,
+                    if s.edited { " edited" } else { "" },
+                    library.look(i)
+                )
             })
             .collect();
-        Snapshot { files, items: items.iter().map(|i| library.name(i)).collect(), summaries }
+        Snapshot {
+            files,
+            items: items.iter().map(|i| library.name(i)).collect(),
+            summaries,
+        }
     }
 
     fn difference(&self, expected: &Snapshot) -> String {
@@ -101,7 +126,12 @@ impl Snapshot {
         for name in names {
             let (now, then) = (self.files.get(name), expected.files.get(name));
             if now != then {
-                let show = |b: Option<&Vec<u8>>| b.map_or_else(|| "absent".into(), |b| String::from_utf8_lossy(b).replace('\n', " "));
+                let show = |b: Option<&Vec<u8>>| {
+                    b.map_or_else(
+                        || "absent".into(),
+                        |b| String::from_utf8_lossy(b).replace('\n', " "),
+                    )
+                };
                 lines.push(format!("{name}: {} → {}", show(then), show(now)));
             }
         }
@@ -109,7 +139,10 @@ impl Snapshot {
             lines.push(format!("items {:?} → {:?}", expected.items, self.items));
         }
         if self.summaries != expected.summaries {
-            lines.push(format!("summaries {:?} → {:?}", expected.summaries, self.summaries));
+            lines.push(format!(
+                "summaries {:?} → {:?}",
+                expected.summaries, self.summaries
+            ));
         }
         lines.join("\n    ")
     }
@@ -117,7 +150,11 @@ impl Snapshot {
 
 /// What opening `item` shows, as `user_edits`, from its sidecar on disk;
 /// `None` if its variant is gone.
-fn saved_edits(library: &Library, tables: &Tables, item: &Item) -> Result<Option<EditState>, String> {
+fn saved_edits(
+    library: &Library,
+    tables: &Tables,
+    item: &Item,
+) -> Result<Option<EditState>, String> {
     let found = sidecar::read(&item.photo).map_err(|p| p.message(&item.file_name()))?;
     let variant = match (&found, &item.variant) {
         (None, None) => None,
@@ -128,7 +165,9 @@ fn saved_edits(library: &Library, tables: &Tables, item: &Item) -> Result<Option
         },
         (Some(s), None) => s.variants.first().cloned(),
     };
-    let Some(edits) = variant.and_then(|v| v.edits) else { return Ok(Some(library.defaults().plain_state().user_edits())) };
+    let Some(edits) = variant.and_then(|v| v.edits) else {
+        return Ok(Some(library.defaults().plain_state().user_edits()));
+    };
     let table = tables.get(found.map_or(LATEST_DEFAULTS, |s| s.defaults_version))?;
     let saved = decode_edits(&edits, &table).map_err(|p| p.message(&item.file_name()))?;
     Ok(Some(library.defaults().restored(&saved.state).user_edits()))
@@ -141,7 +180,11 @@ fn difference(shown: &EditState, saved: &EditState) -> String {
     }
     for path in SLIDERS.iter().chain(&["io.rotate_cw"]) {
         if shown.params.at(path) != saved.params.at(path) {
-            parts.push(format!("{path} {:?} vs {:?}", shown.params.at(path), saved.params.at(path)));
+            parts.push(format!(
+                "{path} {:?} vs {:?}",
+                shown.params.at(path),
+                saved.params.at(path)
+            ));
         }
     }
     if parts.is_empty() {
@@ -154,50 +197,99 @@ fn difference(shown: &EditState, saved: &EditState) -> String {
 /// edits, look and duplicates as on disk, the open photograph shows the
 /// edits its sidecar keeps, and each photograph left since keeps the edits
 /// it showed.
-fn violations(library: &Library, tables: &Tables, folder: &Path, left: &HashMap<Item, EditState>) -> Vec<String> {
+fn violations(
+    library: &Library,
+    tables: &Tables,
+    folder: &Path,
+    left: &HashMap<Item, EditState>,
+) -> Vec<String> {
     let mut found = Vec::new();
     let mut on_disk: Vec<String> = std::fs::read_dir(folder)
         .expect("read test folder")
-        .map(|e| e.expect("read test entry").file_name().to_string_lossy().into_owned())
-        .filter(|n| Path::new(n).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")))
+        .map(|e| {
+            e.expect("read test entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|n| {
+            Path::new(n)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        })
         .collect();
     on_disk.sort();
     let mut listed: Vec<String> = library.files().iter().map(|f| f.name.clone()).collect();
     listed.sort();
     if listed != on_disk {
-        found.push(format!("Listing: {listed:?} but the folder has {on_disk:?}"));
+        found.push(format!(
+            "Listing: {listed:?} but the folder has {on_disk:?}"
+        ));
     }
     for file in library.files() {
         let photo = &file.path;
         let sidecar: Option<Sidecar> = match sidecar::read(photo) {
             Ok(s) => s,
             Err(problem) => {
-                found.push(format!("Readable: {} {}", file.name, problem.message(&file.name)));
+                found.push(format!(
+                    "Readable: {} {}",
+                    file.name,
+                    problem.message(&file.name)
+                ));
                 continue;
             }
         };
-        let variants = sidecar.as_ref().map_or_else(Vec::new, |s| s.variants.clone());
+        let variants = sidecar
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.variants.clone());
         let ids: Vec<String> = variants.iter().skip(1).map(|v| v.id.clone()).collect();
         if library.duplicates(photo) != ids.as_slice() {
-            found.push(format!("Duplicates: {} lists {:?} but its sidecar has {ids:?}", file.name, library.duplicates(photo)));
+            found.push(format!(
+                "Duplicates: {} lists {:?} but its sidecar has {ids:?}",
+                file.name,
+                library.duplicates(photo)
+            ));
         }
-        let version = sidecar.as_ref().map_or(LATEST_DEFAULTS, |s| s.defaults_version);
-        let slots: Vec<Option<&sidecar::Variant>> = if variants.is_empty() { vec![None] } else { variants.iter().map(Some).collect() };
+        let version = sidecar
+            .as_ref()
+            .map_or(LATEST_DEFAULTS, |s| s.defaults_version);
+        let slots: Vec<Option<&sidecar::Variant>> = if variants.is_empty() {
+            vec![None]
+        } else {
+            variants.iter().map(Some).collect()
+        };
         for (index, variant) in slots.into_iter().enumerate() {
-            let item = if index == 0 { Item::photo(photo) } else { Item::duplicate(photo, &variant.expect("duplicate slot has variant").id) };
+            let item = if index == 0 {
+                Item::photo(photo)
+            } else {
+                Item::duplicate(photo, &variant.expect("duplicate slot has variant").id)
+            };
             let name = library.name(&item);
             let summary = library.summary(&item);
-            let (rating, flag) = (variant.map_or(0, |v| v.rating), variant.and_then(|v| v.flag));
+            let (rating, flag) = (
+                variant.map_or(0, |v| v.rating),
+                variant.and_then(|v| v.flag),
+            );
             if summary.rating != rating || summary.flag != flag {
-                found.push(format!("Summary: {name} shows ★{} {:?} but its sidecar has ★{rating} {flag:?}", summary.rating, summary.flag));
+                found.push(format!(
+                    "Summary: {name} shows ★{} {:?} but its sidecar has ★{rating} {flag:?}",
+                    summary.rating, summary.flag
+                ));
             }
             let edits = variant.and_then(|v| v.edits.as_ref());
             if summary.edited != edits.is_some() {
-                found.push(format!("Edited: {name} shows edited {} but its sidecar {} edits", summary.edited, if edits.is_some() { "has" } else { "has no" }));
+                found.push(format!(
+                    "Edited: {name} shows edited {} but its sidecar {} edits",
+                    summary.edited,
+                    if edits.is_some() { "has" } else { "has no" }
+                ));
             }
             let look = edits.map(|e| thumbnail::look(e, version));
             if library.look(&item) != look.as_deref() {
-                found.push(format!("Look: {name}'s look is {:?} but its sidecar's is {look:?}", library.look(&item)));
+                found.push(format!(
+                    "Look: {name}'s look is {:?} but its sidecar's is {look:?}",
+                    library.look(&item)
+                ));
             }
         }
     }
@@ -206,7 +298,11 @@ fn violations(library: &Library, tables: &Tables, folder: &Path, left: &HashMap<
     {
         match saved_edits(library, tables, open) {
             Ok(Some(saved)) if saved != state.user_edits() => {
-                found.push(format!("ShownIsSaved: {} shows edits its sidecar doesn't have: {}", library.name(open), difference(&state.user_edits(), &saved)));
+                found.push(format!(
+                    "ShownIsSaved: {} shows edits its sidecar doesn't have: {}",
+                    library.name(open),
+                    difference(&state.user_edits(), &saved)
+                ));
             }
             Err(e) => found.push(format!("ShownIsSaved: {e}")),
             _ => {}
@@ -219,7 +315,11 @@ fn violations(library: &Library, tables: &Tables, folder: &Path, left: &HashMap<
         if let Ok(Some(saved)) = saved_edits(library, tables, item)
             && saved != *edits
         {
-            found.push(format!("LeftIsSaved: {} was left showing edits its sidecar doesn't have: {}", library.name(item), difference(edits, &saved)));
+            found.push(format!(
+                "LeftIsSaved: {} was left showing edits its sidecar doesn't have: {}",
+                library.name(item),
+                difference(edits, &saved)
+            ));
         }
     }
     found
@@ -234,19 +334,27 @@ fn follow(library: &mut Library, outcome: Option<Outcome>) {
 }
 
 fn run(seed: u64, steps: usize) -> Result<(), String> {
-    let root = std::env::temp_dir().join(format!("negs-library-state-{}-{seed}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("negs-library-state-{}-{seed}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (folder, bin) = (root.join("photos"), root.join("bin"));
     std::fs::create_dir_all(&folder).expect("create test folder");
     for (index, name) in ["a.png", "b.png", "c.png", "d.png"].iter().enumerate() {
-        std::fs::write(folder.join(name), [b'p', b'n', b'g', u8::try_from(index).unwrap_or(0)]).expect("write test photo");
+        std::fs::write(
+            folder.join(name),
+            [b'p', b'n', b'g', u8::try_from(index).unwrap_or(0)],
+        )
+        .expect("write test photo");
     }
     let result = sequence(seed, steps, &folder, &bin);
     let _ = std::fs::remove_dir_all(&root);
     result
 }
 
-#[expect(clippy::too_many_lines, reason = "one randomized sequence keeps setup, actions and checks together")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one randomized sequence keeps setup, actions and checks together"
+)]
 fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), String> {
     let tables = Tables::new(data());
     let mut random = Random(seed);
@@ -257,12 +365,17 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
     let mut log: Vec<String> = Vec::new();
     let mut left: HashMap<Item, EditState> = HashMap::new();
     let fail = |log: &[String], what: String| -> Result<(), String> {
-        Err(format!("seed {seed}: {what}\n  after {}", log[log.len().saturating_sub(14)..].join("; ")))
+        Err(format!(
+            "seed {seed}: {what}\n  after {}",
+            log[log.len().saturating_sub(14)..].join("; ")
+        ))
     };
 
     for _ in 0..steps {
         let check_undo = random.chance(0.35);
-        library.save().map_err(|e| format!("seed {seed}: save: {e}"))?;
+        library
+            .save()
+            .map_err(|e| format!("seed {seed}: save: {e}"))?;
         library.refresh(false);
         let before = Snapshot::of(&library, folder);
         let items = library.items();
@@ -281,15 +394,27 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
                 }
             }
         };
-        let names = |library: &Library, items: &[Item]| items.iter().map(|i| library.name(i)).collect::<Vec<_>>().join(", ");
+        let names = |library: &Library, items: &[Item]| {
+            items
+                .iter()
+                .map(|i| library.name(i))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let mut undoable: Option<String> = None;
         match random.below(21) {
             0..=4 => {
-                let Some(state) = library.state().cloned() else { continue };
+                let Some(state) = library.state().cloned() else {
+                    continue;
+                };
                 let mut next = state;
                 if random.below(5) < 4 {
                     let path = random.pick(&SLIDERS);
-                    let value = if random.chance(0.25) { 0.0 } else { random.offset() };
+                    let value = if random.chance(0.25) {
+                        0.0
+                    } else {
+                        random.offset()
+                    };
                     log.push(format!("{path} {value}"));
                     next.params.set_at(path, Json::Number(value));
                 } else {
@@ -306,7 +431,12 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
                 library.open(&item);
             }
             7 | 8 => {
-                let targets = if random.chance(0.5) { random.subset(&items) } else { open.as_ref().map_or_else(|| random.subset(&items), |item| vec![item.clone()]) };
+                let targets = if random.chance(0.5) {
+                    random.subset(&items)
+                } else {
+                    open.as_ref()
+                        .map_or_else(|| random.subset(&items), |item| vec![item.clone()])
+                };
                 if random.chance(0.6) {
                     let stars = random.stars();
                     log.push(format!("rate {} {stars}", names(&library, &targets)));
@@ -327,7 +457,11 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             9 => {
                 let item = random.pick(&items);
                 log.push(format!("copy {}", library.name(&item)));
-                let groups = if random.chance(0.7) { EditGroup::standard() } else { EditGroup::ALL.into_iter().collect() };
+                let groups = if random.chance(0.7) {
+                    EditGroup::standard()
+                } else {
+                    EditGroup::ALL.into_iter().collect()
+                };
                 library.copy_edits(&item, groups);
             }
             10 | 11 => {
@@ -389,11 +523,15 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             }
             16 => {
                 let outcome = if random.chance(0.5) {
-                    let Some(name) = library.undo_name().map(str::to_string) else { continue };
+                    let Some(name) = library.undo_name().map(str::to_string) else {
+                        continue;
+                    };
                     log.push(format!("undo {name}"));
                     library.undo()
                 } else {
-                    let Some(name) = library.redo_name().map(str::to_string) else { continue };
+                    let Some(name) = library.redo_name().map(str::to_string) else {
+                        continue;
+                    };
                     log.push(format!("redo {name}"));
                     library.redo()
                 };
@@ -404,7 +542,9 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
                 if library.open_item().is_some() {
                     leaving(&library, &mut left);
                     log.push("grid".into());
-                    library.close().map_err(|e| format!("seed {seed}: close: {e}"))?;
+                    library
+                        .close()
+                        .map_err(|e| format!("seed {seed}: close: {e}"))?;
                 } else {
                     let item = random.pick(&items);
                     log.push(format!("edit view {}", library.name(&item)));
@@ -413,13 +553,25 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             }
             18 => {
                 // Another app changes a sidecar, while nothing of ours is being written.
-                library.save().map_err(|e| format!("seed {seed}: save: {e}"))?;
+                library
+                    .save()
+                    .map_err(|e| format!("seed {seed}: save: {e}"))?;
                 let files: Vec<PathBuf> = library.files().iter().map(|f| f.path.clone()).collect();
                 let photo = random.pick(&files);
                 let raw = sidecar::read_raw(&photo).ok().flatten();
-                let version = raw.clone().and_then(|r| Sidecar::from_raw(r).ok()).map_or(LATEST_DEFAULTS, |s| s.defaults_version);
-                let mut patch = Patch { primary: true, ..Patch::new("other", version, "other") };
-                let name = photo.file_name().expect("photo name").to_string_lossy().into_owned();
+                let version = raw
+                    .clone()
+                    .and_then(|r| Sidecar::from_raw(r).ok())
+                    .map_or(LATEST_DEFAULTS, |s| s.defaults_version);
+                let mut patch = Patch {
+                    primary: true,
+                    ..Patch::new("other", version, "other")
+                };
+                let name = photo
+                    .file_name()
+                    .expect("photo name")
+                    .to_string_lossy()
+                    .into_owned();
                 if random.chance(0.5) {
                     let stars = random.stars();
                     patch.rating = Some(stars);
@@ -431,7 +583,13 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
                     let edits = Json::from_pairs([
                         ("film", Json::string(random.pick(&FILMS))),
                         ("paper", Json::string("kodak_portra_endura")),
-                        ("params", Json::from_pairs([(section, Json::from_pairs([(key, Json::Number(value))]))])),
+                        (
+                            "params",
+                            Json::from_pairs([(
+                                section,
+                                Json::from_pairs([(key, Json::Number(value))]),
+                            )]),
+                        ),
                     ]);
                     patch.edits = Some(Some(edits));
                     log.push(format!("another app sets {name} {slider} {value}"));
@@ -441,7 +599,8 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
                     // Not the library's own writer: the bytes as another app might.
                     let sidecar_file = sidecar::sidecar_path(&photo);
                     match changed {
-                        Some(json) => std::fs::write(&sidecar_file, json.to_sidecar_bytes()).expect("write sidecar"),
+                        Some(json) => std::fs::write(&sidecar_file, json.to_sidecar_bytes())
+                            .expect("write sidecar"),
                         None => {
                             let _ = std::fs::remove_file(&sidecar_file);
                         }
@@ -463,12 +622,16 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             }
             _ => {
                 log.push("quit and relaunch".into());
-                relaunch(&mut library, folder, bin, seed, &new_film).map_err(|e| format!("seed {seed}: relaunch: {e}\n  after {}", log.join("; ")))?;
+                relaunch(&mut library, folder, bin, seed, &new_film).map_err(|e| {
+                    format!("seed {seed}: relaunch: {e}\n  after {}", log.join("; "))
+                })?;
             }
         }
 
         // Everything written, and the folder listed again.
-        library.save().map_err(|e| format!("seed {seed}: save: {e}"))?;
+        library
+            .save()
+            .map_err(|e| format!("seed {seed}: save: {e}"))?;
         let (_, outcome) = library.refresh(false);
         follow(&mut library, Some(outcome));
         let found = violations(&library, &tables, folder, &left);
@@ -476,24 +639,35 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             return fail(&log, found.join("\n    "));
         }
 
-        let Some(name) = undoable.filter(|_| check_undo) else { continue };
+        let Some(name) = undoable.filter(|_| check_undo) else {
+            continue;
+        };
         let after = Snapshot::of(&library, folder);
         if after == before {
             continue;
         }
         for (when, expected) in [("undo", &before), ("redo", &after)] {
             log.push(format!("{when} {name}"));
-            let outcome = if when == "undo" { library.undo() } else { library.redo() };
+            let outcome = if when == "undo" {
+                library.undo()
+            } else {
+                library.redo()
+            };
             if outcome.is_none() {
                 return fail(&log, format!("nothing to {when}"));
             }
             follow(&mut library, outcome);
             left.clear();
-            library.save().map_err(|e| format!("seed {seed}: save: {e}"))?;
+            library
+                .save()
+                .map_err(|e| format!("seed {seed}: save: {e}"))?;
             library.refresh(false);
             let now = Snapshot::of(&library, folder);
             if now != *expected {
-                return fail(&log, format!("{when} of {name} left\n    {}", now.difference(expected)));
+                return fail(
+                    &log,
+                    format!("{when} of {name} left\n    {}", now.difference(expected)),
+                );
             }
             let found = violations(&library, &tables, folder, &left);
             if !found.is_empty() {
@@ -501,12 +675,23 @@ fn sequence(seed: u64, steps: usize, folder: &Path, bin: &Path) -> Result<(), St
             }
         }
     }
-    relaunch(&mut library, folder, bin, seed, &new_film).map_err(|e| format!("seed {seed}: relaunch at the end: {e}\n  after {}", log.join("; ")))
+    relaunch(&mut library, folder, bin, seed, &new_film).map_err(|e| {
+        format!(
+            "seed {seed}: relaunch at the end: {e}\n  after {}",
+            log.join("; ")
+        )
+    })
 }
 
 /// Quit and open again: the library shows the same, and the photograph
 /// that was open shows the same edits.
-fn relaunch(library: &mut Library, folder: &Path, bin: &Path, seed: u64, film: &str) -> Result<(), String> {
+fn relaunch(
+    library: &mut Library,
+    folder: &Path,
+    bin: &Path,
+    seed: u64,
+    film: &str,
+) -> Result<(), String> {
     let open = library.open_item().cloned();
     let shown = library.state().map(EditState::user_edits);
     library.close()?;
@@ -522,7 +707,11 @@ fn relaunch(library: &mut Library, folder: &Path, bin: &Path, seed: u64, film: &
         again.open(&item);
         let reopened = again.state().expect("state restored").user_edits();
         if reopened != shown {
-            return Err(format!("{} opens with {}", again.name(&item), difference(&reopened, &shown)));
+            return Err(format!(
+                "{} opens with {}",
+                again.name(&item),
+                difference(&reopened, &shown)
+            ));
         }
     }
     *library = again;
@@ -531,11 +720,25 @@ fn relaunch(library: &mut Library, folder: &Path, bin: &Path, seed: u64, film: &
 
 #[test]
 fn random_action_sequences_keep_sidecars_and_the_library_in_step() {
-    let seeds: Vec<u64> = match std::env::var("NEGS_LIBRARY_SEED").ok().and_then(|s| s.parse().ok()) {
+    let seeds: Vec<u64> = match std::env::var("NEGS_LIBRARY_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
         Some(seed) => vec![seed],
-        None => (1..=std::env::var("NEGS_LIBRARY_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3)).collect(),
+        None => (1..=std::env::var("NEGS_LIBRARY_SEEDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(3))
+            .collect(),
     };
-    let steps = std::env::var("NEGS_LIBRARY_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
-    let failures: Vec<String> = seeds.iter().filter_map(|&seed| run(seed, steps).err()).take(3).collect();
+    let steps = std::env::var("NEGS_LIBRARY_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
+    let failures: Vec<String> = seeds
+        .iter()
+        .filter_map(|&seed| run(seed, steps).err())
+        .take(3)
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

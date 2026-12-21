@@ -102,9 +102,18 @@ pub fn isolated(path: &str, body: impl FnOnce()) {
         .output()
         .expect("the test binary runs again");
     let _ = std::fs::remove_dir_all(&profile);
-    let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    eprintln!("--- {name} in a child process ({:.1} s) ---\n{stdout}{stderr}--- end of {name} ---", started.elapsed().as_secs_f64());
-    assert!(output.status.success(), "{name} failed in its child process");
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    eprintln!(
+        "--- {name} in a child process ({:.1} s) ---\n{stdout}{stderr}--- end of {name} ---",
+        started.elapsed().as_secs_f64()
+    );
+    assert!(
+        output.status.success(),
+        "{name} failed in its child process"
+    );
     // A filter that matched nothing would also succeed.
     assert!(stdout.contains("1 passed"), "{name} didn't run in its child process");
 }
@@ -132,7 +141,12 @@ impl Drop for Harness {
 /// Seconds a drain may take before the test fails (`NEGS_HARNESS_TIMEOUT_S`,
 /// default 600: a 6 MP render on the CPU fallback is well inside it).
 fn timeout() -> Duration {
-    Duration::from_secs(std::env::var("NEGS_HARNESS_TIMEOUT_S").ok().and_then(|s| s.parse().ok()).unwrap_or(600))
+    Duration::from_secs(
+        std::env::var("NEGS_HARNESS_TIMEOUT_S")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600),
+    )
 }
 
 impl Harness {
@@ -150,8 +164,18 @@ impl Harness {
         let photo = test_photo();
         let mut model = Model::new(prefs);
         model.launch();
-        assert!(model.engine.is_some(), "the helper didn't start: {:?}", model.error);
-        let mut harness = Harness { app: HeadlessApp::headless(model), photo, frames: vec![], errors: vec![], last_frame: None };
+        assert!(
+            model.engine.is_some(),
+            "the helper didn't start: {:?}",
+            model.error
+        );
+        let mut harness = Harness {
+            app: HeadlessApp::headless(model),
+            photo,
+            frames: vec![],
+            errors: vec![],
+            last_frame: None,
+        };
         harness.drain_until("the catalog", |m| m.ready);
         assert!(harness.app.model.has_catalog(), "no catalog: {:?}", harness.errors);
         Some(harness)
@@ -354,14 +378,22 @@ pub fn test_photo() -> PathBuf {
                 1 => (base * 0.85, base, base * 1.05),
                 _ => (base, base * 0.9, base * 0.95),
             };
-            let shade = |c: f64| ((c + 0.05 * (u * 37.0).sin() * (v * 23.0).cos()).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let shade = |c: f64| {
+                ((c + 0.05 * (u * 37.0).sin() * (v * 23.0).cos()).clamp(0.0, 1.0) * 255.0).round()
+                    as u8
+            };
             pixels.extend_from_slice(&[shade(r), shade(g), shade(b)]);
         }
     }
     let staging = path.with_extension(format!("{}.tmp", std::process::id()));
     let file = std::io::BufWriter::new(std::fs::File::create(&staging).unwrap());
-    let encoder = image::codecs::png::PngEncoder::new_with_quality(file, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Sub);
-    image::ImageEncoder::write_image(encoder, &pixels, w, h, image::ExtendedColorType::Rgb8).unwrap();
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        file,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Sub,
+    );
+    image::ImageEncoder::write_image(encoder, &pixels, w, h, image::ExtendedColorType::Rgb8)
+        .unwrap();
     // Another process may have written it meanwhile: either copy is the same.
     if std::fs::rename(&staging, &path).is_err() {
         let _ = std::fs::remove_file(&staging);

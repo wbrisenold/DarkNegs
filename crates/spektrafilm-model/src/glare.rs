@@ -143,7 +143,9 @@ pub fn add_glare(
     // Random glare amount per pixel.
     let mu = f64::from(amount).ln() - 0.5 * (f64::from(sigma) / f64::from(amount)).powi(2).ln_1p();
     let s = ((f64::from(sigma) / f64::from(amount)).powi(2).ln_1p()).sqrt();
-    let dist = LogNormal::new(mu, s).unwrap_or_else(|_| LogNormal::new(0.0, 1.0).expect("fallback lognormal has valid parameters"));
+    let dist = LogNormal::new(mu, s).unwrap_or_else(|_| {
+        LogNormal::new(0.0, 1.0).expect("fallback lognormal has valid parameters")
+    });
     let mut rng = StdRng::seed_from_u64(42);
 
     let mut glare_map: Vec<Scalar> = (0..n_pixels)

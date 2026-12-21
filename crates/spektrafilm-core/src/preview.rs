@@ -364,42 +364,6 @@ pub fn display_rgba(
     display_rgba_with_post(image, max_dim, encoding, None)
 }
 
-/// One byte per display-proxy pixel. A value of 255 means at least one
-/// channel in the developed scan reached the display white limit before
-/// finishing controls remapped it. Keep this beside the preview so the UI's
-/// clipping warning retains that provenance after highlight recovery.
-pub fn display_clipped_highlights(
-    image: &ImageBuf,
-    max_dim: usize,
-    encoding: impl Into<Encoding>,
-) -> (usize, usize, Vec<u8>) {
-    let encoding = encoding.into();
-    let src_w = image.width as usize;
-    let src_h = image.height as usize;
-    let max_src_dim = src_w.max(src_h).max(1);
-    let scale_num = max_dim.min(max_src_dim);
-    let w = ((src_w * scale_num + max_src_dim / 2) / max_src_dim).max(1);
-    let h = ((src_h * scale_num + max_src_dim / 2) / max_src_dim).max(1);
-    let (_, white) = crate::pipeline::display_range(encoding.encoded);
-    let mut mask = vec![0; w * h];
-    mask.par_iter_mut()
-        .enumerate()
-        .for_each(|(index, clipped)| {
-            let x = index % w;
-            let y = index / w;
-            let sx = (((x as f64 + 0.5) * src_w as f64 / w as f64).floor() as usize).min(src_w - 1);
-            let sy = (((y as f64 + 0.5) * src_h as f64 / h as f64).floor() as usize).min(src_h - 1);
-            let pixel = (sy * src_w + sx) * 3;
-            if image.data[pixel..pixel + 3]
-                .iter()
-                .any(|&value| value >= white)
-            {
-                *clipped = 255;
-            }
-        });
-    (w, h, mask)
-}
-
 /// [`display_rgba`] with post adjustments, so a post-only edit redraws the
 /// preview without developing the film again. They are applied to the source
 /// pixels before downscaling, as an export applies them before any resize, so

@@ -123,7 +123,7 @@ impl ResetKeepGroup {
             .contains(&path)
                 || path.starts_with("post.film_expand."),
             Self::WhiteBalance => path.starts_with("io.raw_white_balance."),
-            Self::Color => path.starts_with("prep.color_") || path == "prep.saturation",
+            Self::Color => path.starts_with("prep.color_") || path == "prep.saturation" || path.starts_with("post.bhs_d6."),
             Self::Camera => path.starts_with("camera."),
             Self::FilmPrint => path.starts_with("film_render.") || path.starts_with("print_render."),
             Self::FilmStock | Self::PaperStock => false,
@@ -215,6 +215,8 @@ mod tests {
         assert!(ResetKeepGroup::Tone.keeps("post.film_expand.0"));
         assert!(!ResetKeepGroup::Tone.keeps("prep.saturation"));
         assert!(ResetKeepGroup::Color.keeps("prep.saturation"));
+        assert!(ResetKeepGroup::Color.keeps("post.bhs_d6.exposure"));
+        assert!(ResetKeepGroup::Color.keeps("post.bhs_d6.keep_brightness"));
         assert!(ResetKeepGroup::Output.keeps(crate::state::SIZE_TARGET));
         assert!(!ResetKeepGroup::FilmStock.keeps("film_render.grain.width"));
     }
@@ -223,29 +225,31 @@ mod tests {
     fn the_baseline_captures_only_the_kept_leaves() {
         let params = serde_json::json!({
             "prep": {"shadows": 25.0, "saturation": -40.0},
-            "post": {"background_masks": [{"mask_png_base64": "big"}]},
+            "post": {"background_masks": [{"mask_png_base64": "big"}], "bhs_d6": {"exposure": 1.5, "keep_brightness": false}},
         });
         let captured = GlobalResetBaseline::capture(&params, &[ResetKeepGroup::Tone]);
         assert_eq!(crate::json::number(crate::json::get(&captured, "prep.shadows")), 25.0);
         assert!(crate::json::get(&captured, "prep.saturation").is_null());
         assert!(crate::json::get(&captured, "post.background_masks").is_null());
+        assert_eq!(crate::json::number(crate::json::get(&captured, "post.bhs_d6.exposure")), 1.5);
     }
 
     #[test]
     fn the_baseline_restores_kept_leaves_and_leaves_the_rest() {
         let baseline = GlobalResetBaseline {
-            groups: vec![ResetKeepGroup::Tone],
-            params: serde_json::json!({"prep": {"shadows": 25.0, "saturation": -40.0}}),
+            groups: vec![ResetKeepGroup::Tone, ResetKeepGroup::Color],
+            params: serde_json::json!({"prep": {"shadows": 25.0, "saturation": -40.0}, "post": {"bhs_d6": {"exposure": 1.5}}}),
             film: String::new(),
             paper: String::new(),
             preview_space: "sRGB".into(),
             crop: CropSettings::default(),
             border: BorderSettings::default(),
         };
-        let mut out = serde_json::json!({"prep": {"shadows": 0.0, "saturation": 0.0}});
+        let mut out = serde_json::json!({"prep": {"shadows": 0.0, "saturation": 0.0}, "post": {"bhs_d6": {"exposure": 0.0}}});
         baseline.restore(&mut out);
         assert_eq!(crate::json::number(crate::json::get(&out, "prep.shadows")), 25.0);
-        assert_eq!(crate::json::number(crate::json::get(&out, "prep.saturation")), 0.0);
+        assert_eq!(crate::json::number(crate::json::get(&out, "prep.saturation")), -40.0);
+        assert_eq!(crate::json::number(crate::json::get(&out, "post.bhs_d6.exposure")), 1.5);
         assert_eq!(crate::json::number(baseline.param("prep.shadows")), 25.0);
     }
 }

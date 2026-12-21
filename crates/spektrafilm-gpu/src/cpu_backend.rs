@@ -33,7 +33,10 @@ enum Transpose {
 /// `trans_b` controls whether B is transposed on the fly; `b` is
 /// passed verbatim to BLAS in row-major layout with leading dimension
 /// `ldb`.
-#[expect(clippy::too_many_arguments, reason = "kernel signature mirrors the BLAS call")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel signature mirrors the BLAS call"
+)]
 fn dgemm_blas(
     a: &[f64],
     b: &[f64],
@@ -201,7 +204,10 @@ impl ComputeBackend for CpuBackend {
 /// internally threaded so tiles run sequentially with no throughput loss, and
 /// the vForce passes still parallelise within each tile. Bit-identical to the
 /// untiled version (each output pixel is computed independently).
-#[expect(clippy::too_many_arguments, reason = "kernel signature mirrors the BLAS call")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "kernel signature mirrors the BLAS call"
+)]
 fn spectral_to_proj_tiled(
     density_f64: &[f64],
     cd_flat: &[f64],

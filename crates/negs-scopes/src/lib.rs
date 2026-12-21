@@ -40,8 +40,7 @@
 //!
 //! # Provenance
 //!
-//! Look is a behavioural port of `RapidRAW`'s analytics panel. No `RapidRAW` source
-//! copied or translated; see `NOTICE`.
+//! Look is Negs analytics panel. See `NOTICE` for provenance.
 
 #![forbid(unsafe_code)]
 

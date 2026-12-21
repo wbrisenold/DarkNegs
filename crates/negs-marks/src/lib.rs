@@ -1,7 +1,6 @@
 //! Marks drawn in pencil, as geometry: the stroke under a word, rings,
-//! hand-drawn stars, the reject's cross, the pick's box. Each is a port of the
-//! macOS app's Swift (`Theme.swift` `PencilStroke` and `PencilRing`,
-//! `HandStar.swift`, `RejectCross.swift`, `PickBox.swift`), with the same hash
+//! hand-drawn stars, reject cross, pick box. Each uses shared Negs geometry and
+//! stable hash rules
 //! and random numbers in the same order, so a photograph gets the same star,
 //! cross and box on both. Plain Rust: the Windows app turns these into Direct2D
 //! geometry (`ui/d2d.rs`).
@@ -88,7 +87,7 @@ pub enum Seg {
 pub struct Path(pub Vec<Seg>);
 
 impl Path {
-    /// A closed polygon through `points`, as Swift's `addLines` + `closeSubpath`.
+    /// Closed polygon through `points`.
     pub fn polygon(points: &[Pt]) -> Self {
         let mut segs = Vec::with_capacity(points.len() + 1);
         for (i, &p) in points.iter().enumerate() {
@@ -175,7 +174,7 @@ fn cubic_extremes(start: Pt, first: Pt, second: Pt, end: Pt) -> impl Iterator<It
     [x0, x1, y0, y1].into_iter().filter(|t| *t > 0.0 && *t < 1.0)
 }
 
-// MARK: The page's numbers (RejectCross.swift)
+// MARK: Cross geometry
 
 /// FNV-1a over the name's UTF-16 units, as the mockup pages hash it.
 pub fn hash(name: &str) -> u32 {

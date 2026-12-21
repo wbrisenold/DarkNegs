@@ -197,7 +197,10 @@ impl ColorReference {
     /// the references are *print* densities. The correction shifts the
     /// *printing* raw exposure. Mirrors the `in_print=True` branch of
     /// `_update_cmy_black_white_references` + `black_white_printing_exposure_correction`.
-    #[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "kernel takes its full reference parameter set"
+    )]
     fn compute_print(
         film: &Profile,
         print: &Profile,

@@ -225,6 +225,7 @@ fn output_gamut_matches_python_for_every_output() {
             algorithm: case.algorithm.clone(),
             knee: case.knee,
             lightness_compression: Some(case.lightness_compression),
+            ..Default::default()
         };
         let compressor = OutputGamutCompress::build(&params, &case.color_space);
         assert!(compressor.is_active());

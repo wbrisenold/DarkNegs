@@ -12,8 +12,7 @@
 //! crop's actual pixels, rounded as [`Crop::pixels`] rounds them, are within
 //! one pixel of the target.
 //!
-//! The macOS app projects the same size for its crop readout
-//! (`macos/Sources/NegsApp/ImageSize.swift`); keep the formula in sync.
+//! Crop readout uses same size projection; keep formula in sync.
 
 use std::fmt;
 use std::ops::RangeInclusive;

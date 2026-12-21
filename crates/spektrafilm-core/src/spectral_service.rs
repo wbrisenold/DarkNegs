@@ -35,7 +35,6 @@ fn dgemm_no_transpose(a: &[f64], b: &[f64], c: &mut [f64], m: usize, n: usize, k
             n as i32,
         );
     }
-
 }
 
 /// How a spectral-upsampling LUT is consumed, from its `.toml` sidecar
@@ -86,7 +85,9 @@ pub const UPSAMPLING_METHODS: [UpsamplingMethod; 4] = [
     UpsamplingMethod {
         identifier: "athanor2026beta2",
         file: "athanor2026beta2_reflectance_xy_tc.npy",
-        kind: LutKind::Reflectance { scene_illuminant: "D65" },
+        kind: LutKind::Reflectance {
+            scene_illuminant: "D65",
+        },
     },
 ];
 
@@ -430,7 +431,8 @@ fn eval_erf4_bandpass(params: &[f64]) -> Vec<[f64; 3]> {
 
     let mut window = vec![[0.0f64; 3]; N_WAVELENGTHS];
     for (i, value) in window.iter_mut().enumerate() {
-        let wl = f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
+        let wl =
+            f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
         let edge_uv = f64::midpoint(1.0, erf((wl - c_uv) / (sigma_uv * sqrt2)));
         let edge_ir = 0.5 * (1.0 - erf((wl - c_ir) / (sigma_ir * sqrt2)));
         let w = edge_uv * edge_ir;

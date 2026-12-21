@@ -7,13 +7,13 @@ use spektrafilm_core::pipeline::Pipeline;
 
 /// Every film with its paper, and every paper with the current film, as the
 /// thumbnail grid had before; about 1 MB each (mostly the f64 TC LUT).
-pub const CAPACITY: usize = 40;
+pub(crate) const CAPACITY: usize = 40;
 /// The main render's most recent keys, which scrolling the thumbnail grid
 /// can't evict: an A/B between two stocks stays built.
-pub const PINNED: usize = 4;
+pub(crate) const PINNED: usize = 4;
 
 #[derive(Default)]
-pub struct Pipelines {
+pub(crate) struct Pipelines {
     /// Least recently used first.
     entries: Vec<(String, Pipeline)>,
     /// The main render's keys, most recent last.
@@ -24,7 +24,7 @@ impl Pipelines {
     /// The pipeline for `key`, built with `build` on a miss, and whether it
     /// was cached. Marks it most recently used; with `pin`, also as one of the
     /// main render's.
-    pub fn get_or_build(
+    pub(crate) fn get_or_build(
         &mut self,
         key: &str,
         pin: bool,
@@ -51,7 +51,7 @@ impl Pipelines {
     }
 
     /// The cached pipeline for `key`, without building or reordering.
-    pub fn peek(&self, key: &str) -> Option<&Pipeline> {
+    pub(crate) fn peek(&self, key: &str) -> Option<&Pipeline> {
         self.entries.iter().find(|(k, _)| k == key).map(|(_, p)| p)
     }
 
@@ -72,7 +72,7 @@ impl Pipelines {
 
     /// Releases everything but the main render's pinned pipelines (the
     /// thumbnail grid closed).
-    pub fn release_unpinned(&mut self) {
+    pub(crate) fn release_unpinned(&mut self) {
         self.evict(0);
     }
 

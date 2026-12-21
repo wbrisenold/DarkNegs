@@ -347,7 +347,10 @@ fn blur_plane(plane: &mut Vec<Scalar>, width: u32, height: u32, sigma: f64) {
 /// each developed with probability D / Dmax, scaled back by grain optical
 /// density and saturation factor. Like numpy, every Poisson count of the plane
 /// is drawn before any binomial count.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn layer_particle_model(
     mut density: Vec<Scalar>,
     width: u32,
@@ -446,7 +449,10 @@ fn poisson_counter(lambda: f32, gidx: u32, stream: u32) -> f32 {
 /// Fast counterpart of `layer_particle_model`: counter-based uniforms,
 /// normal-approximated counts. Same mean and variance, different pattern.
 /// MT19937 stays in `layer_particle_model` for Reference.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 fn layer_particle_model_fast(
     density: Vec<Scalar>,
     width: u32,
@@ -472,7 +478,10 @@ fn layer_particle_model_fast(
 
 /// Fast layer with global pixel index. Tiled CPU passes full-frame index,
 /// so counters stay seamless at tile edges.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 fn layer_particle_model_fast_at<F>(
     mut density: Vec<Scalar>,
     width: u32,
@@ -533,7 +542,9 @@ fn add_micro_structure_counter(
             let ly = (idx as u32) / width;
             let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
             let hash_u = |k: u32| -> f64 {
-                f64::from(((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0))
+                f64::from(
+                    ((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0),
+                )
             };
             let u1 = hash_u(key);
             let u2 = hash_u(key + 1);
@@ -678,7 +689,10 @@ pub fn apply_grain_fast(
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 fn apply_grain_impl(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -990,16 +1004,22 @@ fn pcg_binomial_btpe(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
         } else if u <= p2 {
             let x = xl + (u - p1) / c;
             v = v * c + 1.0 - (m - x + 0.5).abs() / p1;
-            if v > 1.0 { continue; }
+            if v > 1.0 {
+                continue;
+            }
             x.floor()
         } else if u <= p3 {
             let yy = (xl + v.ln() / laml).floor();
-            if yy < 0.0 { continue; }
+            if yy < 0.0 {
+                continue;
+            }
             v *= (u - p2) * laml;
             yy
         } else {
             let yy = (xr - v.ln() / lamr).floor();
-            if yy > n { continue; }
+            if yy > n {
+                continue;
+            }
             v *= (u - p3) * lamr;
             yy
         };
@@ -1010,23 +1030,42 @@ fn pcg_binomial_btpe(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
             let mut f = 1.0;
             if m < y {
                 let mut i = m + 1.0;
-                while i <= y { f *= a / i - s; i += 1.0; }
+                while i <= y {
+                    f *= a / i - s;
+                    i += 1.0;
+                }
             } else if m > y {
                 let mut i = y + 1.0;
-                while i <= m { f /= a / i - s; i += 1.0; }
+                while i <= m {
+                    f /= a / i - s;
+                    i += 1.0;
+                }
             }
-            if v > f { continue; }
+            if v > f {
+                continue;
+            }
             return y;
         }
         let rho = (k / nrq) * ((k * (k / 3.0 + 0.625) + 1.0 / 6.0) / nrq + 0.5);
         let t = -k * k / (2.0 * nrq);
         let a_log = v.ln();
-        if a_log < t - rho { return y; }
-        if a_log > t + rho { continue; }
+        if a_log < t - rho {
+            return y;
+        }
+        if a_log > t + rho {
+            continue;
+        }
         let (x1, f1, z, w) = (y + 1.0, m + 1.0, n - m + 1.0, n - y + 1.0);
-        let bound = xm * (f1 / x1).ln() + (n - m + 0.5) * (z / w).ln() + (y - m) * (w * r / (x1 * q)).ln()
-            + stirling_corr(f1) + stirling_corr(z) + stirling_corr(x1) + stirling_corr(w);
-        if a_log > bound { continue; }
+        let bound = xm * (f1 / x1).ln()
+            + (n - m + 0.5) * (z / w).ln()
+            + (y - m) * (w * r / (x1 * q)).ln()
+            + stirling_corr(f1)
+            + stirling_corr(z)
+            + stirling_corr(x1)
+            + stirling_corr(w);
+        if a_log > bound {
+            continue;
+        }
         return y;
     }
 }
@@ -1036,16 +1075,27 @@ fn pcg_binomial(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
         return 0.0;
     }
     if p <= 0.5 {
-        if p * n <= 30.0 { pcg_binomial_inversion(n, p, rng) } else { pcg_binomial_btpe(n, p, rng) }
+        if p * n <= 30.0 {
+            pcg_binomial_inversion(n, p, rng)
+        } else {
+            pcg_binomial_btpe(n, p, rng)
+        }
     } else {
         let q = 1.0 - p;
-        if q * n <= 30.0 { n - pcg_binomial_inversion(n, q, rng) } else { n - pcg_binomial_btpe(n, q, rng) }
+        if q * n <= 30.0 {
+            n - pcg_binomial_inversion(n, q, rng)
+        } else {
+            n - pcg_binomial_btpe(n, q, rng)
+        }
     }
 }
 
 /// One Fast sub-layer of a tile. Counters index full frame, so tile fields
 /// join without seams.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 fn fast_layer_tiled(
     density_cmy: &ImageBuf,
     interp: &LayerInterp,
@@ -1087,7 +1137,10 @@ fn fast_layer_tiled(
 /// Tiled CPU grain. Exact mode uses per-pixel PCG32 streams; Fast mode uses
 /// global counters. Both index full-frame coordinates, so tiles are seamless.
 /// `mult_usm_sums_override` supplies global USM ratio for pass 2.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn apply_grain_tiled(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -1102,8 +1155,9 @@ pub fn apply_grain_tiled(
     let (w, h) = (density_cmy.width, density_cmy.height);
     let (ox, oy, full_w) = tile_origin;
     let lp = layer_grain_params(curves, settings, pixel_size_um);
-    let interps: Vec<LayerInterp> =
-        (0..3).map(|ch| LayerInterp::new(curves, ch, positive)).collect();
+    let interps: Vec<LayerInterp> = (0..3)
+        .map(|ch| LayerInterp::new(curves, ch, positive))
+        .collect();
     let n_layers = lp.n_layers();
     let channels: Vec<usize> = if monochrome { vec![0] } else { vec![0, 1, 2] };
 
@@ -1112,7 +1166,16 @@ pub fn apply_grain_tiled(
         let mut grain = vec![ZERO; (w as usize) * (h as usize)];
         for l in 0..n_layers {
             let layer = if fast {
-                fast_layer_tiled(&density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
+                fast_layer_tiled(
+                    &density_cmy,
+                    interp,
+                    curves,
+                    &lp,
+                    settings,
+                    l,
+                    ch,
+                    tile_origin,
+                )
             } else {
                 let dmin_l = lp.density_min_layers[l][ch];
                 let dmax = lp.density_max_layers[l][ch];
@@ -1141,7 +1204,12 @@ pub fn apply_grain_tiled(
                         from_f64(developed * (dmax / npp) * sat)
                     })
                     .collect();
-                blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+                blur_plane(
+                    &mut layer,
+                    w,
+                    h,
+                    lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch),
+                );
                 layer
             };
             for (s, v) in grain.iter_mut().zip(&layer) {
@@ -1169,17 +1237,31 @@ pub fn apply_grain_tiled(
             }
             let mut blur = grain.clone();
             blur_plane(&mut blur, w, h, settings.mult_usm_sigma);
-            let (eps, a, a1) = (from_f64(EPS), from_f64(settings.mult_usm_amount), from_f64(1.0 + settings.mult_usm_amount));
-            blur.par_iter_mut().zip(grain.par_iter()).for_each(|(g, &d)| {
-                *g = if d <= ZERO { ZERO } else { d.max(eps).powf(a1) / g.max(eps).powf(a) };
-            });
+            let (eps, a, a1) = (
+                from_f64(EPS),
+                from_f64(settings.mult_usm_amount),
+                from_f64(1.0 + settings.mult_usm_amount),
+            );
+            blur.par_iter_mut()
+                .zip(grain.par_iter())
+                .for_each(|(g, &d)| {
+                    *g = if d <= ZERO {
+                        ZERO
+                    } else {
+                        d.max(eps).powf(a1) / g.max(eps).powf(a)
+                    };
+                });
             let ratio = match mult_usm_sums_override {
                 Some(sums) if sums[3 + ch] > 0.0 => f64::from(sums[ch] / sums[3 + ch]),
                 Some(_) => 1.0,
                 None => {
                     let mass = deterministic_sum(&grain);
                     let sharpened = deterministic_sum(&blur);
-                    if sharpened > 0.0 { mass / sharpened } else { 1.0 }
+                    if sharpened > 0.0 {
+                        mass / sharpened
+                    } else {
+                        1.0
+                    }
                 }
             };
             let scale = from_f64(ratio);
@@ -1192,7 +1274,8 @@ pub fn apply_grain_tiled(
         grain
     };
 
-    let mut out_planes: Vec<(usize, Vec<Scalar>)> = channels.iter().map(|&ch| (ch, run_channel(ch))).collect();
+    let mut out_planes: Vec<(usize, Vec<Scalar>)> =
+        channels.iter().map(|&ch| (ch, run_channel(ch))).collect();
     let mut out = density_cmy;
     if monochrome {
         let (_, plane) = out_planes.pop().expect("channel 0");
@@ -1211,7 +1294,10 @@ pub fn apply_grain_tiled(
 /// through USM combine, returning exact 64-bit fixed-point (scale 2^16)
 /// `[Σbefore_rgb, Σafter_rgb]` over `crop = (crop_x, crop_y, crop_w, crop_h)`.
 /// `fast` uses same global counters and fields as pass 2.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn grain_usm_sums_tiled(
     density_cmy: &ImageBuf,
     pixel_size_um: f64,
@@ -1227,8 +1313,9 @@ pub fn grain_usm_sums_tiled(
     let (ox, oy, full_w) = tile_origin;
     let (cx, cy, cw, ch_h) = crop;
     let lp = layer_grain_params(curves, settings, pixel_size_um);
-    let interps: Vec<LayerInterp> =
-        (0..3).map(|ch| LayerInterp::new(curves, ch, positive)).collect();
+    let interps: Vec<LayerInterp> = (0..3)
+        .map(|ch| LayerInterp::new(curves, ch, positive))
+        .collect();
     let n_layers = lp.n_layers();
     let channels: Vec<usize> = if monochrome { vec![0] } else { vec![0, 1, 2] };
     let mut sums = [0u64; 6];
@@ -1239,7 +1326,16 @@ pub fn grain_usm_sums_tiled(
         let mut grain = vec![ZERO; (w as usize) * (h as usize)];
         for l in 0..n_layers {
             let layer = if fast {
-                fast_layer_tiled(density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
+                fast_layer_tiled(
+                    density_cmy,
+                    interp,
+                    curves,
+                    &lp,
+                    settings,
+                    l,
+                    ch,
+                    tile_origin,
+                )
             } else {
                 let dmin_l = lp.density_min_layers[l][ch];
                 let dmax = lp.density_max_layers[l][ch];
@@ -1268,7 +1364,12 @@ pub fn grain_usm_sums_tiled(
                         from_f64(developed * (dmax / npp) * sat)
                     })
                     .collect();
-                blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+                blur_plane(
+                    &mut layer,
+                    w,
+                    h,
+                    lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch),
+                );
                 layer
             };
             for (s, v) in grain.iter_mut().zip(&layer) {
@@ -1291,10 +1392,20 @@ pub fn grain_usm_sums_tiled(
         }
         let mut blur = grain.clone();
         blur_plane(&mut blur, w, h, settings.mult_usm_sigma);
-        let (eps, a, a1) = (from_f64(1e-6), from_f64(settings.mult_usm_amount), from_f64(1.0 + settings.mult_usm_amount));
-        blur.par_iter_mut().zip(grain.par_iter()).for_each(|(g, &d)| {
-            *g = if d <= ZERO { ZERO } else { d.max(eps).powf(a1) / g.max(eps).powf(a) };
-        });
+        let (eps, a, a1) = (
+            from_f64(1e-6),
+            from_f64(settings.mult_usm_amount),
+            from_f64(1.0 + settings.mult_usm_amount),
+        );
+        blur.par_iter_mut()
+            .zip(grain.par_iter())
+            .for_each(|(g, &d)| {
+                *g = if d <= ZERO {
+                    ZERO
+                } else {
+                    d.max(eps).powf(a1) / g.max(eps).powf(a)
+                };
+            });
         let mut sa = 0u64;
         let mut sb = 0u64;
         for row in cy..(cy + ch_h) {

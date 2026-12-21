@@ -5,8 +5,7 @@
 //! is trimmed. The rectangle is in the photograph's unrotated orientation, so
 //! it turns with the photograph. A straightened crop turns the photograph by
 //! a few degrees about its centre first; the rectangle is then in that turned
-//! frame. The macOS preview shows the same rectangle
-//! (`macos/Sources/Spektrafilm/Crop.swift`); keep the rounding in sync.
+//! frame. Preview shows same rectangle; keep rounding in sync.
 
 use std::str::FromStr;
 
@@ -62,7 +61,9 @@ impl Crop {
     /// image: edges round to the nearest pixel, and at least one remains.
     pub fn pixels(&self, width: u32, height: u32) -> (u32, u32, u32, u32) {
         let edge = |fraction: f64, size: u32| {
-            (fraction * f64::from(size)).round().clamp(0.0, f64::from(size)) as u32
+            (fraction * f64::from(size))
+                .round()
+                .clamp(0.0, f64::from(size)) as u32
         };
         let (x0, y0) = (edge(self.x, width), edge(self.y, height));
         let x1 = edge(self.x + self.width, width).max(x0 + 1).min(width);

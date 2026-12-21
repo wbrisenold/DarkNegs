@@ -1,5 +1,7 @@
 # Wedding pipeline tickets
 
+Ticket governance: [`../GOVERNANCE.md`](../GOVERNANCE.md). Correctness wins over compatibility; legacy code and state may be removed or reset.
+
 Spec: [`docs/specs/wedding-pipeline.md`](../../specs/wedding-pipeline.md).
 
 These files are local; do not publish them to GitHub until the owner asks.

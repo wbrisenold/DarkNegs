@@ -1,7 +1,7 @@
-//! The rating an export carries, as Lightroom writes it: `xmp:Rating`, the
-//! stars or −1 for a reject (`ExportRating` in `BatchExport.swift`). Added
+//! Rating export carries: `xmp:Rating`, the
+//! stars or −1 for a reject. Added
 //! to the finished file without touching its image data, so the pixels
-//! stay as the exporter wrote them. macOS uses `ImageIO` for JPEG and TIFF and
+//! stay as exporter wrote them. Image encoders handle JPEG and TIFF and
 //! its own code for PNG; here all three are done by hand.
 
 use crate::item::Summary;
@@ -38,15 +38,21 @@ pub fn embed(bytes: &[u8], rating: i32) -> Option<Vec<u8>> {
 }
 
 /// Adds the rating to the file at `path` through a hidden file beside it
-/// and a rename, as macOS does.
+/// and a rename.
 ///
 /// # Errors
 ///
 /// Returns an error when the file cannot be read, written or renamed.
 pub fn embed_in_file(path: &std::path::Path, rating: i32) -> std::io::Result<bool> {
     let bytes = std::fs::read(path)?;
-    let Some(out) = embed(&bytes, rating) else { return Ok(false) };
-    let staging = path.with_file_name(format!(".negs-rating-{}-{}", std::process::id(), crate::item::file_name(path)));
+    let Some(out) = embed(&bytes, rating) else {
+        return Ok(false);
+    };
+    let staging = path.with_file_name(format!(
+        ".negs-rating-{}-{}",
+        std::process::id(),
+        crate::item::file_name(path)
+    ));
     let result = std::fs::write(&staging, out).and_then(|()| std::fs::rename(&staging, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&staging);
@@ -60,7 +66,11 @@ pub fn read_rating(bytes: &[u8]) -> Option<i32> {
     let text = String::from_utf8_lossy(bytes);
     let at = text.rfind("xmp:Rating")?;
     let rest = &text[at + "xmp:Rating".len()..];
-    let value: String = rest.trim_start_matches(['=', '"', '>', ' ']).chars().take_while(|c| *c == '-' || c.is_ascii_digit()).collect();
+    let value: String = rest
+        .trim_start_matches(['=', '"', '>', ' '])
+        .chars()
+        .take_while(|c| *c == '-' || c.is_ascii_digit())
+        .collect();
     value.parse().ok()
 }
 
@@ -72,7 +82,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &byte in data {
         c ^= u32::from(byte);
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
     }
     c ^ 0xFFFF_FFFF
@@ -106,7 +120,8 @@ fn embed_png(data: &[u8], rating: i32) -> Option<Vec<u8>> {
             out.extend_from_slice(&chunk);
         }
         let start = range.start + 8;
-        let is_xmp = *kind == b"iTXt" && data[start..range.end.min(start + XMP_KEYWORD.len())] == *XMP_KEYWORD;
+        let is_xmp = *kind == b"iTXt"
+            && data[start..range.end.min(start + XMP_KEYWORD.len())] == *XMP_KEYWORD;
         if !is_xmp {
             out.extend_from_slice(&data[range.clone()]);
         }
@@ -149,8 +164,10 @@ fn embed_jpeg(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     let mut segment = vec![0xFF, 0xE1];
     segment.extend_from_slice(&u16::try_from(payload.len() + 2).ok()?.to_be_bytes());
     segment.extend_from_slice(&payload);
-    let old_xmp: Vec<std::ops::Range<usize>> =
-        segments.into_iter().filter(|r| data[r.start + 1] == 0xE1 && data[r.start + 4..r.end].starts_with(JPEG_XMP)).collect();
+    let old_xmp: Vec<std::ops::Range<usize>> = segments
+        .into_iter()
+        .filter(|r| data[r.start + 1] == 0xE1 && data[r.start + 4..r.end].starts_with(JPEG_XMP))
+        .collect();
     let mut out = Vec::with_capacity(data.len() + segment.len());
     let mut position = 0;
     for range in &old_xmp {
@@ -178,20 +195,43 @@ fn embed_tiff(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     let little = data.starts_with(b"II");
     let u16_at = |at: usize| -> Option<u16> {
         let b: [u8; 2] = data.get(at..at + 2)?.try_into().ok()?;
-        Some(if little { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) })
+        Some(if little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
     };
     let u32_at = |at: usize| -> Option<u32> {
         let b: [u8; 4] = data.get(at..at + 4)?.try_into().ok()?;
-        Some(if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+        Some(if little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
     };
-    let put16 = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
-    let put32 = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
+    let put16 = |v: u16| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
+    let put32 = |v: u32| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
     let ifd = usize::try_from(u32_at(4)?).ok()?;
     let count = usize::from(u16_at(ifd)?);
     let next = u32_at(ifd + 2 + count * 12)?;
     let mut entries: Vec<[u8; 12]> = Vec::with_capacity(count + 1);
     for i in 0..count {
-        let entry: [u8; 12] = data.get(ifd + 2 + i * 12..ifd + 14 + i * 12)?.try_into().ok()?;
+        let entry: [u8; 12] = data
+            .get(ifd + 2 + i * 12..ifd + 14 + i * 12)?
+            .try_into()
+            .ok()?;
         if u16_at(ifd + 2 + i * 12)? != 700 {
             entries.push(entry);
         }
@@ -212,7 +252,13 @@ fn embed_tiff(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     tag[4..8].copy_from_slice(&put32(u32::try_from(xmp.len()).ok()?));
     tag[8..12].copy_from_slice(&put32(xmp_at));
     entries.push(tag);
-    let tag_of = |e: &[u8; 12]| if little { u16::from_le_bytes([e[0], e[1]]) } else { u16::from_be_bytes([e[0], e[1]]) };
+    let tag_of = |e: &[u8; 12]| {
+        if little {
+            u16::from_le_bytes([e[0], e[1]])
+        } else {
+            u16::from_be_bytes([e[0], e[1]])
+        }
+    };
     entries.sort_by_key(tag_of);
     let new_ifd = u32::try_from(out.len()).ok()?;
     out.extend_from_slice(&put16(u16::try_from(entries.len()).ok()?));
@@ -231,15 +277,43 @@ mod tests {
     #[test]
     fn the_rating_an_export_carries() {
         assert_eq!(export_rating(&Summary::default()), None);
-        assert_eq!(export_rating(&Summary { rating: 4, ..Summary::default() }), Some(4));
-        assert_eq!(export_rating(&Summary { rating: 4, flag: Some(Flag::Reject), ..Summary::default() }), Some(-1));
-        assert_eq!(export_rating(&Summary { flag: Some(Flag::Pick), ..Summary::default() }), None, "picks have no standard field");
+        assert_eq!(
+            export_rating(&Summary {
+                rating: 4,
+                ..Summary::default()
+            }),
+            Some(4)
+        );
+        assert_eq!(
+            export_rating(&Summary {
+                rating: 4,
+                flag: Some(Flag::Reject),
+                ..Summary::default()
+            }),
+            Some(-1)
+        );
+        assert_eq!(
+            export_rating(&Summary {
+                flag: Some(Flag::Pick),
+                ..Summary::default()
+            }),
+            None,
+            "picks have no standard field"
+        );
     }
 
     fn png() -> Vec<u8> {
         let mut out = PNG_SIGNATURE.to_vec();
-        for (kind, body) in [(&b"IHDR"[..], &[0u8; 13][..]), (b"IDAT", b"pixels"), (b"IEND", b"")] {
-            out.extend_from_slice(&u32::try_from(body.len()).expect("chunk fits u32").to_be_bytes());
+        for (kind, body) in [
+            (&b"IHDR"[..], &[0u8; 13][..]),
+            (b"IDAT", b"pixels"),
+            (b"IEND", b""),
+        ] {
+            out.extend_from_slice(
+                &u32::try_from(body.len())
+                    .expect("chunk fits u32")
+                    .to_be_bytes(),
+            );
             let mut chunk = kind.to_vec();
             chunk.extend_from_slice(body);
             out.extend_from_slice(&chunk);
@@ -255,7 +329,11 @@ mod tests {
         assert_eq!(read_rating(&rated), Some(3));
         let again = embed(&rated, -1).unwrap();
         assert_eq!(read_rating(&again), Some(-1));
-        assert_eq!(again.len(), rated.len() + 1, "the packet is replaced, not added");
+        assert_eq!(
+            again.len(),
+            rated.len() + 1,
+            "the packet is replaced, not added"
+        );
         assert!(again.windows(6).any(|w| w == b"pixels"));
 
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
@@ -276,13 +354,24 @@ mod tests {
         tiff.extend_from_slice(&0u32.to_le_bytes());
         let rated = embed(&tiff, 1).unwrap();
         assert_eq!(read_rating(&rated), Some(1));
-        assert!(rated.starts_with(&tiff[..4]) && rated[8..tiff.len()] == tiff[8..], "the old directory and image data stay");
-        let directory = usize::try_from(u32::from_le_bytes(rated[4..8].try_into().unwrap())).unwrap();
-        assert_eq!(u16::from_le_bytes([rated[directory], rated[directory + 1]]), 2);
+        assert!(
+            rated.starts_with(&tiff[..4]) && rated[8..tiff.len()] == tiff[8..],
+            "the old directory and image data stay"
+        );
+        let directory =
+            usize::try_from(u32::from_le_bytes(rated[4..8].try_into().unwrap())).unwrap();
+        assert_eq!(
+            u16::from_le_bytes([rated[directory], rated[directory + 1]]),
+            2
+        );
         let again = embed(&rated, 4).unwrap();
-        let directory = usize::try_from(u32::from_le_bytes(again[4..8].try_into().unwrap())).unwrap();
-        assert_eq!(u16::from_le_bytes([again[directory], again[directory + 1]]), 2, "one XMP tag");
+        let directory =
+            usize::try_from(u32::from_le_bytes(again[4..8].try_into().unwrap())).unwrap();
+        assert_eq!(
+            u16::from_le_bytes([again[directory], again[directory + 1]]),
+            2,
+            "one XMP tag"
+        );
         assert_eq!(embed(b"GIF89a", 3), None);
     }
 }
-

@@ -144,6 +144,8 @@
 - `python3 scripts/check_build_policy.py` is a hard regression gate for this
   rule and must pass before build-policy changes are accepted.
 
+- **Before every build**: read `docs/agents/build-issues.md` to see the current known issues and state.
+
 - Local artifact trees are disposable. Reclaim them with
   `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping
   downloads; review the dry-run output first.

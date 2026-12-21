@@ -1,4 +1,4 @@
-//! Canvas-column status line (`StatusLine.swift`, `L26`, `L27`):
+//! Canvas-column status line (`L26`, `L27`):
 //! `28 px` tall in `bg`, `18 px` horizontal padding, no top border, hidden
 //! when no photograph is open.
 //! - Left: active state (Compare, Export/Batch/Lightroom, Cropping, render
@@ -383,7 +383,7 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
 }
 
 /// Upward-opening `Original ⌄` menu anchored over the bottom-right of the
-/// canvas column directly above the status bar (`StatusLine.swift:320-362`, `L27`).
+/// canvas column directly above status bar (`L27`).
 pub fn render_original_menu(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     if !app.original_menu_open || app.model.source.is_none() || app.model.comparison().is_some() {
         return None;

@@ -1,6 +1,6 @@
-//! Open in Lightroom (ticket 48), the editor's part (the Mac's
-//! `extension EditorModel` in `Lightroom.swift`): a batch export to 16-bit
-//! TIFFs, handed to Lightroom in one launch when it ends; detection and the
+//! Open in target application (ticket 48), the editor's part (the Mac's
+//! `extension EditorModel` in `target application.swift`): a batch export to 16-bit
+//! TIFFs, handed to target application in one launch when it ends; detection and the
 //! cloud folder's cleanup, never on the launch path.
 
 use std::path::PathBuf;
@@ -8,23 +8,23 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{Model, SaveSettings, dirty};
 use crate::batch::{Existing, Naming, Options};
-use crate::model::ExportSize;
-use crate::lightroom::{self, Apps, Cleanup, Kind};
-use crate::model::{COLOR_SPACES, OutputFormat};
 use crate::host;
+use crate::handoff::{self, Apps, Cleanup, Kind};
+use crate::model::ExportSize;
+use crate::model::{COLOR_SPACES, OutputFormat};
 
-/// After a send, Lightroom's copies are looked for this long after it,
+/// After a send, target application's copies are looked for this long after it,
 /// as long as TIFFs wait: Add is clicked, then the copy takes a moment.
 const CLEANUP_STEPS: [u64; 6] = [20, 60, 120, 300, 600, 1800];
 
-/// The Lightroom side of the model.
+/// The target application side of the model.
 #[derive(Default)]
 pub struct State {
     /// What the last detection found (remembered in the settings, so the
     /// menus are right before it runs).
     pub apps: Apps,
     detected: Option<Instant>,
-    /// "Sending 3 photographs to Lightroom…", "Starting Lightroom…": in
+    /// "Sending 3 photographs to target application…", "Starting target application…": in
     /// the status line and the grid's foot while it lasts.
     pub words: Option<String>,
     /// Cloud TIFFs being renamed before they're handed over.
@@ -35,25 +35,31 @@ pub struct State {
 
 impl State {
     pub fn remembered(prefs: &crate::session::Preferences) -> State {
-        let apps = Apps { cloud: prefs.lightroom_cloud.clone(), classic: prefs.lightroom_classic.clone() };
-        State { apps, ..State::default() }
+        let apps = Apps {
+            cloud: prefs.lightroom_cloud.clone(),
+            classic: prefs.lightroom_classic.clone(),
+        };
+        State {
+            apps,
+            ..State::default()
+        }
     }
 }
 
 impl Model {
-    /// The Lightroom items to offer, in menu order: those installed.
+    /// The target application items to offer, in menu order: those installed.
     pub fn lightroom_kinds(&self) -> Vec<Kind> {
-        self.lightroom.apps.kinds()
+        self.handoff.apps.kinds()
     }
 
-    /// Whether `targets` can go to Lightroom now: as a batch export could start.
+    /// Whether `targets` can go to target application now: as a batch export could start.
     pub fn can_open_in_lightroom(&self, kind: Kind) -> bool {
-        self.lightroom.apps.app(kind).is_some() && !self.export_targets().is_empty() && self.can_start_batch()
+        self.handoff.apps.app(kind).is_some() && !self.export_targets().is_empty() && self.can_start_batch()
     }
 
     /// Develops what Export acts on to full-size 16-bit TIFFs in the export
     /// settings' colour space, with their EXIF, profile and rating, then
-    /// opens them all in Lightroom at once.
+    /// opens them all in target application at once.
     pub fn open_in_lightroom(&mut self, kind: Kind) {
         if !self.can_open_in_lightroom(kind) {
             return;
@@ -82,7 +88,7 @@ impl Model {
             color_space: SaveSettings::effective_space(chosen, 16),
             jpeg_quality: self.prefs.jpeg_quality,
             naming: Naming::Custom,
-            custom: lightroom::NAMING.into(),
+            custom: crate::handoff::NAMING.into(),
             existing: Existing::Number,
             low_memory: self.prefs.low_memory_export,
             fast_grain: self.prefs.fast_grain,
@@ -91,25 +97,39 @@ impl Model {
         }
     }
 
-    /// The batch has ended: what it wrote goes to Lightroom in one launch.
-    pub(super) fn lightroom_batch_finished(&mut self, kind: Kind, written: Vec<PathBuf>, failed: usize, cancelled: bool) {
-        let photographs = if written.len() == 1 { "1 photograph".to_string() } else { format!("{} photographs", written.len()) };
-        let failures = if failed > 0 { format!("; {failed} failed") } else { String::new() };
+    /// The batch has ended: what it wrote goes to target application in one launch.
+    pub(super) fn lightroom_batch_finished(
+        &mut self,
+        kind: Kind,
+        written: Vec<PathBuf>,
+        failed: usize,
+        cancelled: bool,
+    ) {
+        let photographs = if written.len() == 1 {
+            "1 photograph".to_string()
+        } else {
+            format!("{} photographs", written.len())
+        };
+        let failures = if failed > 0 {
+            format!("; {failed} failed")
+        } else {
+            String::new()
+        };
         if written.is_empty() || cancelled {
-            self.lightroom.words = None;
+            self.handoff.words = None;
             self.status = if cancelled { format!("Sending to {} cancelled", kind.title()) } else { format!("Nothing sent to {}{failures}", kind.title()) };
             if kind == Kind::Cloud {
                 self.schedule_lightroom_cleanup();
             }
             return self.mark(dirty::STATUS | dirty::STRIP);
         }
-        let Some(app) = self.lightroom.apps.app(kind).map(PathBuf::from) else {
+        let Some(app) = self.handoff.apps.app(kind).map(PathBuf::from) else {
             self.status = format!("{} isn’t installed any more", kind.title());
             return self.mark(dirty::STATUS);
         };
         self.status = format!("Sending {photographs} to {}…", kind.title());
-        self.lightroom.words = Some(self.status.clone());
-        self.lightroom.handing_over = kind == Kind::Cloud;
+        self.handoff.words = Some(self.status.clone());
+        self.handoff.handing_over = kind == Kind::Cloud;
         self.mark(dirty::STATUS | dirty::STRIP);
         let sent = format!("Sent {photographs} to {}{failures}", kind.title());
         #[cfg(test)]
@@ -117,16 +137,20 @@ impl Model {
         std::thread::spawn(move || {
             #[cfg(test)]
             let _background = background;
-            // Named so Lightroom's library can't already have them, which
-            // is what tells cleanup that Lightroom took its copy.
+            // Named so target application's library can't already have them, which
+            // is what tells cleanup that target application took its copy.
             let files: Vec<PathBuf> = if kind == Kind::Cloud {
-                let libraries = lightroom::all_libraries();
-                written.iter().map(|f| lightroom::unique_in_library(f, &libraries)).collect()
+                let libraries = crate::handoff::all_libraries();
+                written.iter().map(|f| crate::handoff::unique_in_library(f, &libraries)).collect()
             } else {
                 written
             };
-            host::post(|model: &mut Model| model.lightroom.handing_over = false);
-            let starting = move || host::post(move |model: &mut Model| model.lightroom_words(Some(format!("Starting {}…", kind.title()))));
+            host::post(|model: &mut Model| model.handoff.handing_over = false);
+            let starting = move || {
+                host::post(move |model: &mut Model| {
+                    model.lightroom_words(Some(format!("Starting {}…", kind.title())))
+                })
+            };
             let opened = hand_over(&files, &app, starting);
             host::post(move |model: &mut Model| model.lightroom_handed_over(kind, opened, sent));
         });
@@ -138,7 +162,7 @@ impl Model {
                 self.status = sent.clone();
                 self.lightroom_words(Some(sent.clone()));
                 host::after(Duration::from_secs(4), move |model: &mut Model| {
-                    if model.lightroom.words.as_deref() == Some(&sent) {
+                    if model.handoff.words.as_deref() == Some(&sent) {
                         model.lightroom_words(None);
                     }
                 });
@@ -156,50 +180,53 @@ impl Model {
     }
 
     fn lightroom_words(&mut self, words: Option<String>) {
-        self.lightroom.words = words;
+        self.handoff.words = words;
         self.mark(dirty::STATUS | dirty::STRIP);
     }
 
     // MARK: Detection and cleanup, never on the launch path
 
     /// Cloud TIFFs are being written or renamed. A photograph sent again
-    /// keeps the name and size of Lightroom's earlier copy until it's
+    /// keeps the name and size of target application's earlier copy until it's
     /// renamed, so cleanup would take it for copied: it waits.
     pub fn lightroom_sending(&self) -> bool {
-        self.lightroom.handing_over
-            || self.batch.as_ref().is_some_and(|b| b.running && b.journal.options.lightroom.as_deref() == Some(Kind::Cloud.key()))
+        self.handoff.handing_over
+            || self.batch.as_ref().is_some_and(|b| {
+                b.running && b.journal.options.lightroom.as_deref() == Some(Kind::Cloud.key())
+            })
     }
 
-    /// After the first window: which Lightroom is installed, and the cloud
-    /// TIFFs Lightroom has copied since. Again when Negs becomes active
-    /// (Lightroom installed meanwhile, or photos added there), at most
+    /// After the first window: which target application is installed, and the cloud
+    /// TIFFs target application has copied since. Again when Negs becomes active
+    /// (target application installed meanwhile, or photos added there), at most
     /// every 10 s.
     pub fn refresh_lightroom(&mut self, delay: Duration) {
-        if self.lightroom.detected.is_some_and(|last| last.elapsed() < Duration::from_secs(10)) {
+        if self.handoff.detected.is_some_and(|last| last.elapsed() < Duration::from_secs(10)) {
             return;
         }
-        self.lightroom.detected = Some(Instant::now());
+        self.handoff.detected = Some(Instant::now());
         let sending = self.lightroom_sending();
         std::thread::spawn(move || {
             std::thread::sleep(delay);
-            let apps = lightroom::detect();
-            let cleanup = if sending { Cleanup::default() } else { lightroom::clean_up(&Kind::Cloud.folder(), None, SystemTime::now()) };
+            let apps = crate::handoff::detect();
+            let cleanup = if sending { Cleanup::default() } else { crate::handoff::clean_up(&Kind::Cloud.folder(), None, SystemTime::now()) };
             host::post(move |model: &mut Model| model.lightroom_found(apps, cleanup));
         });
     }
 
-    /// Whether Negs was active when it last looked: `refresh_lightroom`
+    /// Whether Negs was active when it last looked: `refresh_handoff`
     /// again on activation only once it has looked after launch.
     pub fn lightroom_detected(&self) -> bool {
-        self.lightroom.detected.is_some()
+        self.handoff.detected.is_some()
     }
 
     fn lightroom_found(&mut self, apps: Apps, cleanup: Cleanup) {
-        crate::trace::event("lightroom_detected", || {
-            serde_json::json!({"cloud": apps.cloud.is_some(), "classic": apps.classic.is_some(), "copied": cleanup.copied, "expired": cleanup.expired, "waiting": cleanup.waiting})
-        });
-        if apps != self.lightroom.apps {
-            self.lightroom.apps = apps.clone();
+        crate::trace::event(
+            "lightroom_detected",
+            || serde_json::json!({"cloud": apps.cloud.is_some(), "classic": apps.classic.is_some(), "copied": cleanup.copied, "expired": cleanup.expired, "waiting": cleanup.waiting}),
+        );
+        if apps != self.handoff.apps {
+            self.handoff.apps = apps.clone();
             self.mark(dirty::CHROME);
         }
         if self.prefs.lightroom_cloud != apps.cloud || self.prefs.lightroom_classic != apps.classic {
@@ -207,16 +234,16 @@ impl Model {
             self.prefs.lightroom_classic = apps.classic;
             self.prefs.save();
         }
-        if cleanup.waiting > 0 && self.lightroom.cleanup == 0 {
+        if cleanup.waiting > 0 && self.handoff.cleanup == 0 {
             self.schedule_lightroom_cleanup();
         }
     }
 
-    /// Looks for Lightroom's copies a few times after a send, as long as
+    /// Looks for target application's copies a few times after a send, as long as
     /// TIFFs wait.
     pub fn schedule_lightroom_cleanup(&mut self) {
-        self.lightroom.cleanup += 1;
-        let schedule = self.lightroom.cleanup;
+        self.handoff.cleanup += 1;
+        let schedule = self.handoff.cleanup;
         cleanup_step(schedule, 0);
     }
 }
@@ -225,26 +252,26 @@ impl Model {
 fn cleanup_step(schedule: u64, step: usize) {
     let Some(&seconds) = CLEANUP_STEPS.get(step) else {
         return host::post(move |model: &mut Model| {
-            if model.lightroom.cleanup == schedule {
-                model.lightroom.cleanup = 0;
+            if model.handoff.cleanup == schedule {
+                model.handoff.cleanup = 0;
             }
         });
     };
     host::after(Duration::from_secs(seconds), move |model: &mut Model| {
-        if model.lightroom.cleanup != schedule || model.closing {
+        if model.handoff.cleanup != schedule || model.closing {
             return;
         }
         if model.lightroom_sending() {
             return cleanup_step(schedule, step + 1);
         }
         std::thread::spawn(move || {
-            let cleanup = lightroom::clean_up(&Kind::Cloud.folder(), None, SystemTime::now());
+            let cleanup = crate::handoff::clean_up(&Kind::Cloud.folder(), None, SystemTime::now());
             host::post(move |model: &mut Model| {
-                if model.lightroom.cleanup != schedule {
+                if model.handoff.cleanup != schedule {
                     return;
                 }
                 if cleanup.waiting == 0 {
-                    model.lightroom.cleanup = 0;
+                    model.handoff.cleanup = 0;
                 } else {
                     cleanup_step(schedule, step + 1);
                 }
@@ -253,10 +280,14 @@ fn cleanup_step(schedule: u64, step: usize) {
     });
 }
 
-/// Lightroom's launch, or under test what it was given (`HANDED`).
+/// target application's launch, or under test what it was given (`HANDED`).
 #[cfg(not(test))]
-fn hand_over(files: &[PathBuf], app: &std::path::Path, starting: impl FnOnce()) -> Result<(), String> {
-    lightroom::open(files, app, starting).map_err(|e| e.to_string())
+fn hand_over(
+    files: &[PathBuf],
+    app: &std::path::Path,
+    starting: impl FnOnce(),
+) -> Result<(), String> {
+    crate::handoff::open(files, app, starting).map_err(|e| e.to_string())
 }
 
 /// Under test nothing is launched: the files are kept for the test to read.
@@ -264,7 +295,14 @@ fn hand_over(files: &[PathBuf], app: &std::path::Path, starting: impl FnOnce()) 
 pub static HANDED: std::sync::Mutex<Vec<(PathBuf, Vec<PathBuf>)>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-fn hand_over(files: &[PathBuf], app: &std::path::Path, _starting: impl FnOnce()) -> Result<(), String> {
-    HANDED.lock().unwrap().push((app.to_path_buf(), files.to_vec()));
+fn hand_over(
+    files: &[PathBuf],
+    app: &std::path::Path,
+    _starting: impl FnOnce(),
+) -> Result<(), String> {
+    HANDED
+        .lock()
+        .unwrap()
+        .push((app.to_path_buf(), files.to_vec()));
     Ok(())
 }

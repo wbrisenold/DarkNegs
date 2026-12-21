@@ -12,18 +12,18 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent,
-    SharedString, Window, canvas, div, fill, point, prelude::*, px,
+    canvas, div, fill, point, prelude::*, px, AnyElement, App, Bounds, ClipboardItem, ContentMask,
+    Context, Corners, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
+    PathBuilder, Pixels, ScrollDelta, ScrollEvent, SharedString, Window,
 };
 use negs_app::model::Model;
 use negs_app::previews::Target;
 use negs_app::tray_rules::{self as rules, Key, Section, TrayKey};
 
-use crate::NegsApp;
 use crate::print;
-use crate::theme_gpui::{GpuiTheme, hex};
-use crate::tile_cache::{TileImageCache, cover_bounds};
+use crate::theme_gpui::{hex, GpuiTheme};
+use crate::tile_cache::{cover_bounds, TileImageCache};
+use crate::NegsApp;
 
 /// Maps a GPUI keystroke key name to `negs_app::tray_rules::Key`.
 pub fn map_key_name(key: &str) -> Key {
@@ -161,6 +161,11 @@ impl TrayState {
     pub fn start_glide_to(&mut self, target: f64, sections: &[Section]) {
         let content = rules::content_width(sections);
         let clamped = rules::clamp(target, self.viewport_width, content);
+        if crate::motion::reduced() {
+            self.scroll_x = clamped;
+            self.glide = None;
+            return;
+        }
         if (clamped - self.scroll_x).abs() < 0.5 {
             self.scroll_x = clamped;
             self.glide = None;
@@ -618,7 +623,7 @@ pub fn render_tray(
                             .min_w_0()
                             .font(words_font.clone())
                             .text_size(px(words_size))
-                            // SwiftUI's multiline Text: lines 15 pt apart.
+                            // Multiline text: lines 15 pt apart.
                             .line_height(px(words_size))
                             .text_center()
                             .text_color(film_label)
@@ -677,7 +682,7 @@ pub fn render_tray(
             .gap(px(6.0))
             .w(px(rules::TILE as f32))
             .h(px(rules::NAME_LINE as f32))
-            // SwiftUI stacks the name 4 pt under the picture at its own
+            // Stack name 4 pt under picture at its own
             // line height: its baseline sits 3.5 pt above a 20 pt line's.
             .mt(px(rules::NAME_GAP as f32 - 3.5))
             .overflow_hidden()
@@ -1110,7 +1115,7 @@ fn render_foot_bar(
                     .pb(px(3.0))
                     .font(words_font.clone())
                     .text_size(px(words_size))
-                    // Text's own line height, as SwiftUI's: the pencil's
+            // Text's own line height: pencil's
                     // band is the 5 pt at its foot.
                     .line_height(px((words_size * 1.25).round()))
                     .text_color(color)

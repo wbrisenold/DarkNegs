@@ -49,7 +49,10 @@ pub fn apply_gaussian_blur_um(
 /// Ordering: scatter → halation.
 /// Scatter: energy-preserving mixture of Gaussian core + exponential tail.
 /// Halation: additive multi-bounce sum of Gaussians with sqrt(k)-spaced widths.
-#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ported kernel takes its full reference parameter set"
+)]
 pub fn apply_halation_um(
     raw: &ImageBuf,
     pixel_size_um: f32,

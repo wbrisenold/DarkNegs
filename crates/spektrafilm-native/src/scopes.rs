@@ -12,17 +12,17 @@ use spektrafilm_io::crop::Crop;
 use std::path::Path;
 
 /// Identifies the packet the app decodes.
-pub const MAGIC: &[u8; 8] = b"NEGSSCP1";
+pub(crate) const MAGIC: &[u8; 8] = b"NEGSSCP1";
 /// Histogram bins per channel in the packet.
-pub const BINS: usize = 256;
+pub(crate) const BINS: usize = 256;
 /// Bounded sample grid: the scopes never read a whole 60 MP frame.
-pub const SAMPLE_BUDGET: usize = 1 << 20;
+pub(crate) const SAMPLE_BUDGET: usize = 1 << 20;
 /// Bytes of one packet: magic, two `u32`s, four bin arrays, four rasters.
-pub const PACKET_BYTES: usize = 16 + 4 * BINS * 4 + 4 * SCOPE_W * SCOPE_H * 4;
+pub(crate) const PACKET_BYTES: usize = 16 + 4 * BINS * 4 + 4 * SCOPE_W * SCOPE_H * 4;
 
 /// Builds the packet and writes it to `output`.
 #[allow(clippy::too_many_arguments)]
-pub fn write_packet(
+pub(crate) fn write_packet(
     preview: &[u8],
     width: usize,
     height: usize,
@@ -32,7 +32,8 @@ pub fn write_packet(
     output: &Path,
 ) -> Result<()> {
     let packet = packet(preview, width, height, crop, rotate_cw, bgra)?;
-    std::fs::write(output, packet).with_context(|| format!("Writing scopes to {}", output.display()))
+    std::fs::write(output, packet)
+        .with_context(|| format!("Writing scopes to {}", output.display()))
 }
 
 /// The packet for one displayed frame.
@@ -40,7 +41,7 @@ pub fn write_packet(
 /// `bgra` is for a client that copied its own surface, which is BGRA; the
 /// preview file the helper wrote is RGBA.
 #[allow(clippy::too_many_arguments)]
-pub fn packet(
+pub(crate) fn packet(
     preview: &[u8],
     width: usize,
     height: usize,
@@ -69,7 +70,12 @@ pub fn packet(
     packet.extend_from_slice(MAGIC);
     packet.extend_from_slice(&(BINS as u32).to_le_bytes());
     packet.extend_from_slice(&(SCOPE_W as u32).to_le_bytes());
-    for channel in [histogram.red, histogram.green, histogram.blue, histogram.luma] {
+    for channel in [
+        histogram.red,
+        histogram.green,
+        histogram.blue,
+        histogram.luma,
+    ] {
         for value in channel {
             packet.extend_from_slice(&value.to_le_bytes());
         }
@@ -164,8 +170,12 @@ fn crop_area(crop: Option<&Crop>, width: usize, height: usize) -> (f64, f64, f64
         );
     }
     let edge = |fraction: f64, size: f64| (fraction * size).round().clamp(0.0, size);
-    let x1 = edge(crop.x + crop.width, w).max(edge(crop.x, w) + 1.0).min(w);
-    let y1 = edge(crop.y + crop.height, h).max(edge(crop.y, h) + 1.0).min(h);
+    let x1 = edge(crop.x + crop.width, w)
+        .max(edge(crop.x, w) + 1.0)
+        .min(w);
+    let y1 = edge(crop.y + crop.height, h)
+        .max(edge(crop.y, h) + 1.0)
+        .min(h);
     let x0 = edge(crop.x, w).min(x1 - 1.0);
     let y0 = edge(crop.y, h).min(y1 - 1.0);
     (x0, y0, x1 - x0, y1 - y0)
