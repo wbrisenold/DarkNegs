@@ -23,7 +23,7 @@ export XDG_CONFIG_HOME="$session/config"
 export XDG_CACHE_HOME="$session/cache"
 export XDG_DATA_HOME="$session/data"
 export XDG_STATE_HOME="$session/state"
-export WLR_RENDERER=gles2
+export WLR_RENDERER=${WLR_RENDERER:-pixman}
 
 "$hgui" start -r 1280x800 -- "$root/bin/negs" "$raw_input"
 "$hgui" status >/dev/null
