@@ -11,6 +11,7 @@ trap '"$hgui" stop >/dev/null 2>&1 || true; rm -rf "$session"' EXIT
 test -x "$hgui" || { echo "UI gate failed: hgui missing: $hgui" >&2; exit 1; }
 raw_photo="$(find "$raw_dir" -maxdepth 2 -type f \( -iname '*.cr3' -o -iname '*.cr2' -o -iname '*.nef' -o -iname '*.arw' -o -iname '*.dng' \) -print -quit 2>/dev/null || true)"
 test -n "$raw_photo" || { echo "UI gate failed: no RAW in $raw_dir" >&2; exit 1; }
+"$root/scripts/warm_app_build.sh" --force-app
 python3 "$root/scripts/check_runtime_freshness.py"
 mkdir -p "$session"/{run,home,profile,config,cache,data,state,out}
 raw_input="$session/input.${raw_photo##*.}"

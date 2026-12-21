@@ -26,10 +26,11 @@ exporter_bin="target/dev-fast/spektrafilm"
 
 usage() {
     cat >&2 <<'USAGE'
-Usage: scripts/warm_app_build.sh [--check]
+Usage: scripts/warm_app_build.sh [--check|--force-app]
 
   (no args)  build whichever of the app binary and the helper is stale
   --check    report staleness only, build nothing
+  --force-app rebuild app binary even when mtime says warm
 
 Exit: 0 warm or built, 3 stale (--check), 2 usage error.
 No other arguments: no --all-targets, no examples, no benchmarks, no debug
@@ -39,9 +40,11 @@ USAGE
 }
 
 check_only=0
+force_app=0
 case "${1:-}" in
     "") ;;
     --check) check_only=1 ;;
+    --force-app) force_app=1 ;;
     -h | --help) usage ;;
     *) usage ;;
 esac
@@ -70,6 +73,9 @@ newer_source() {
 app_reason="$(newer_source "$app_bin" app)"
 helper_reason="$(newer_source "$helper_bin" helper)"
 exporter_reason="$(newer_source "$exporter_bin" helper)"
+if [[ $force_app == 1 ]]; then
+    app_reason="forced"
+fi
 
 report() {
     local name="$1" path="$2" reason="$3"
