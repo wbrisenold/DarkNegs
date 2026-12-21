@@ -4615,10 +4615,8 @@ impl Model {
             reuses_output,
         );
         let kind = step.kind();
-        let interactive_scale = step.interactive_scale().or_else(|| {
-            self.is_raw
-                .then(|| self.raw_frame_scale(None, preview_size))
-        });
+        // Settled RAW frame uses full preview cap. Only Quick/Drag use reduced scale.
+        let interactive_scale = step.interactive_scale();
         if let Some(scale) = interactive_scale {
             command["interactive_scale"] = json!(scale);
         }
@@ -5332,8 +5330,9 @@ impl Model {
 
     /// Saves the current preview with the crop, rotation, border, and size.
     fn save_command(&self, output: &Path, size: ExportSize, save: SaveSettings) -> Value {
+        // Post after crop matches preview render order.
         let mut command = json!({"command": "save", "render_id": self.render_id, "output": output, "rotate_cw": self.rotation(),
-            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": true});
+            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": false});
         if self.state.crop.cropped() {
             let r = self.state.crop.rect;
             command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": self.state.crop.angle});
@@ -6087,14 +6086,15 @@ impl Model {
 
     /// Whether Fast export may save current preview instead of developing.
     fn fast_export_uses_preview(&self, engine_choice: ExportEngine, save: SaveSettings) -> bool {
+        // Preview-match export: Fast GPU export with same space; removed !self.is_raw
+        // per design: RAW export may now use WGPU pipeline at export dimensions.
         engine_choice == ExportEngine::Fast
             && save.space_name() == self.rendered_space
             && self.can_save()
             && self.render_at_export_size
-            // RAW export must use full-resolution tiled worker, not preview helper.
-            && !self.is_raw
             && !crate::masks::has_erase_strokes(&self.state.params)
     }
+
 
     fn export_now(
         &mut self,

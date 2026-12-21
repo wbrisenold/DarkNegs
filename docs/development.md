@@ -15,7 +15,8 @@ The same spectral integration the original Python project does (RGB → film dye
 
 ## Build
 
-Build the Linux GPUI app locally with `./bin/tpl build`. Run the structural
+Build the Linux GPUI app locally with `./bin/tpl build`. This builds the
+`dev-fast` production-verification binaries. Run the structural
 repository checks with `./bin/tpl check`; the Linux CI workflow runs the build
 and regression gates.
 
@@ -24,7 +25,8 @@ and regression gates.
 ./bin/tpl run
 ```
 
-`./bin/tpl build` is the supported local build command. Platform-specific
+`./bin/tpl build` is the supported local build command. The `dev-fast` binary is
+the production-verification binary. Platform-specific
 packaging from older ports is no longer part of this repository.
 
 ## UI checks (local only)
@@ -67,7 +69,7 @@ export XDG_CONFIG_HOME="$session/config"
 export XDG_CACHE_HOME="$session/cache"
 export XDG_DATA_HOME="$session/data"
 export XDG_STATE_HOME="$session/state"
-app="$PWD/app/target/release/Negs"
+app="$PWD/app/target/dev-fast/Negs"
 WLR_RENDERER=gles2 /tmp/headless-wayland-harness/hgui start -r 1600x1000 -- "$app" /path/to/photo.jpg
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Only local build allowed: smallest tree that runs app on this host.
-# Builds release app, GPU helper, and Fast exporter; skips each when
+# Builds dev-fast app, GPU helper, and Fast exporter; skips each when
 # fresh, so a warm tree costs one mtime check. Everything else waits for CI.
 # See AGENTS.md "Local warm build gate".
 set -euo pipefail
@@ -20,9 +20,9 @@ cd "$repo_root"
 pin="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' app/rust-toolchain.toml 2>/dev/null || true)"
 [[ -n "$pin" ]] && export RUSTUP_TOOLCHAIN="$pin"
 
-app_bin="app/target/release/Negs"
-helper_bin="target/release/spektrafilm-native"
-exporter_bin="target/release/spektrafilm"
+app_bin="app/target/dev-fast/Negs"
+helper_bin="target/dev-fast/spektrafilm-native"
+exporter_bin="target/dev-fast/spektrafilm"
 
 usage() {
     cat >&2 <<'USAGE'
@@ -98,16 +98,16 @@ fi
 
 started=$SECONDS
 if [[ -n "$helper_reason" ]]; then
-    echo "== helper: cargo build --release -p spektrafilm-native =="
-    cargo build --release -p spektrafilm-native
+    echo "== helper: cargo build --profile dev-fast -p spektrafilm-native =="
+    cargo build --profile dev-fast -p spektrafilm-native
 fi
 if [[ -n "$exporter_reason" ]]; then
-    echo "== exporter: cargo build --release -p spektrafilm-cli --bin spektrafilm =="
-    cargo build --release -p spektrafilm-cli --bin spektrafilm
+    echo "== exporter: cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm =="
+    cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm
 fi
 if [[ -n "$app_reason" ]]; then
-    echo "== app: cargo build --release --bin Negs =="
-    cargo build --release --bin Negs --manifest-path app/Cargo.toml
+    echo "== app: cargo build --profile dev-fast --bin Negs =="
+    cargo build --profile dev-fast --bin Negs --manifest-path app/Cargo.toml
 fi
 python3 scripts/check_runtime_freshness.py
 tests/launcher_contract.sh

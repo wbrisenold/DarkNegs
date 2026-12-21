@@ -535,7 +535,7 @@ impl ExportEngine {
     pub fn title(self) -> &'static str {
         match self {
             Self::Reference => "Reference (CPU, 64-bit)",
-            Self::Fast => "Fast (GPU)",
+            Self::Fast => "Fast (preview match)",
         }
     }
 

@@ -35,7 +35,7 @@ SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n]")
 
 MESSAGE = (
     "Blocked: local Cargo work goes through scripts/warm_app_build.sh only "
-    "(release app, spektrafilm-native, and Fast spektrafilm exporter, skipped when warm). "
+    "(dev-fast app, spektrafilm-native, and Fast spektrafilm exporter, skipped when warm). "
     "Tests, clippy, examples, benchmarks and debug profiles are CI's. "
     "Run scripts/warm_app_build.sh, or push for CI."
 )
