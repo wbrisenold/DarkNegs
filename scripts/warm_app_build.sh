@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Only local build allowed: smallest tree that runs app on this host.
-# Builds dev-fast app, GPU helper, and Fast exporter; skips each when
+# Builds dev-fast app, GPU helper, and both exporters; skips each when
 # fresh, so a warm tree costs one mtime check. Everything else waits for CI.
 # See AGENTS.md "Local warm build gate".
 set -euo pipefail
@@ -23,6 +23,7 @@ pin="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' app/rust-toolchain.toml 2>/dev
 app_bin="app/target/dev-fast/Negs"
 helper_bin="target/dev-fast/spektrafilm-native"
 exporter_bin="target/dev-fast/spektrafilm"
+reference_bin="target/dev-fast/spektrafilm-f64"
 
 usage() {
     cat >&2 <<'USAGE'
@@ -73,6 +74,7 @@ newer_source() {
 app_reason="$(newer_source "$app_bin" app)"
 helper_reason="$(newer_source "$helper_bin" helper)"
 exporter_reason="$(newer_source "$exporter_bin" helper)"
+reference_reason="$(newer_source "$reference_bin" helper)"
 if [[ $force_app == 1 ]]; then
     app_reason="forced"
 fi
@@ -91,13 +93,14 @@ report() {
 report app "$app_bin" "$app_reason"
 report helper "$helper_bin" "$helper_reason"
 report exporter "$exporter_bin" "$exporter_reason"
+report reference "$reference_bin" "$reference_reason"
 
 if [[ $check_only == 1 ]]; then
-    [[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" ]] && exit 0
+    [[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" && -z "$reference_reason" ]] && exit 0
     exit 3
 fi
 
-[[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" ]] && {
+[[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" && -z "$reference_reason" ]] && {
     echo "warm; nothing built"
     exit 0
 }
@@ -110,6 +113,10 @@ fi
 if [[ -n "$exporter_reason" ]]; then
     echo "== exporter: cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm =="
     cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm
+fi
+if [[ -n "$reference_reason" ]]; then
+    echo "== reference: cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm-f64 =="
+    cargo build --profile dev-fast -p spektrafilm-cli --bin spektrafilm-f64
 fi
 if [[ -n "$app_reason" ]]; then
     echo "== app: cargo build --profile dev-fast --bin Negs =="

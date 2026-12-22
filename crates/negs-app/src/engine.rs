@@ -25,14 +25,14 @@ const HELPER_EXE: &str = "spektrafilm-native.exe";
 const HELPER_EXE: &str = "spektrafilm-native";
 
 #[cfg(windows)]
-const EXPORTER_EXE: &str = "spektrafilm-native.exe";
+const EXPORTER_EXE: &str = "spektrafilm-f64.exe";
 #[cfg(not(windows))]
-const EXPORTER_EXE: &str = "spektrafilm-native";
+const EXPORTER_EXE: &str = "spektrafilm-f64";
 
 #[cfg(windows)]
-const FAST_EXPORTER_EXE: &str = "spektrafilm-native.exe";
+const FAST_EXPORTER_EXE: &str = "spektrafilm.exe";
 #[cfg(not(windows))]
-const FAST_EXPORTER_EXE: &str = "spektrafilm-native";
+const FAST_EXPORTER_EXE: &str = "spektrafilm";
 
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
@@ -535,7 +535,7 @@ impl ExportEngine {
     pub fn title(self) -> &'static str {
         match self {
             Self::Reference => "Reference (CPU, 64-bit)",
-            Self::Fast => "Fast (preview match)",
+            Self::Fast => "Fast (GPU)",
         }
     }
 
@@ -585,15 +585,7 @@ impl ExportEngine {
         backend.starts_with("wgpu")
     }
 
-    /// Fast tiles large frames; Reference stays whole-frame exact.
-    pub fn tiles(self, source_pixels: u64) -> bool {
-        self == Self::Fast && source_pixels >= TILED_MIN_PIXELS
-    }
 }
-
-/// Above this many source pixels, a Fast export tiles so a whole-frame
-/// render cannot exhaust memory. Below it, whole-frame is faster.
-pub const TILED_MIN_PIXELS: u64 = 20_000_000;
 
 /// An export's request, everything the exporter's command line needs.
 pub struct ExportRequest {
@@ -611,8 +603,6 @@ pub struct ExportRequest {
     pub border: Option<crate::border::BorderSettings>,
     pub size_arguments: Vec<String>,
     pub save_arguments: Vec<String>,
-    /// Render in tiles on this export (large Fast frames).
-    pub tiled: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -675,10 +665,6 @@ fn export_command(request: &ExportRequest, params: &Path, staging: &Path, log: &
         .arg(params)
         .arg("--data-dir")
         .arg(&request.data);
-    if request.tiled {
-        // Peak memory stays bounded on large frames.
-        command.arg("--tiled");
-    }
     if request.scan_film {
         command.arg("--scan-film");
     }
@@ -693,16 +679,9 @@ fn export_command(request: &ExportRequest, params: &Path, staging: &Path, log: &
     command.args(&request.save_arguments);
     command
         .env("SPEKTRAFILM_BACKEND", request.engine.backend())
-        .env("SPEKTRAFILM_ROOT", request.data.parent().unwrap_or(request.data.as_path()))
-        .env("NEGS_EXPORT_WORKER", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log.try_clone()?));
-    #[cfg(target_os = "linux")]
-    if request.engine == ExportEngine::Fast {
-        // Fast export must use WGPU; never hide GPU failure behind CPU.
-        command.arg("--timings").env("SPEKTRAFILM_REQUIRE_GPU", "1");
-    }
     Ok(command)
 }
 
@@ -768,18 +747,16 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         let mut child = command.spawn().with_context(|| format!("Could not start {}", request.executable.display()))?;
         Job::get().assign(&child);
         *lock(&handle.child) = Some(child.id());
-        // A GPU reset can leave exporter waiting forever; bound it. Large tiled GPU exports can pass 15 minutes.
-        let limit = if request.tiled { 1800 } else if request.engine == ExportEngine::Fast { 120 } else { 900 };
+        // Bound exporter after GPU reset or hang.
+        let limit = if request.engine == ExportEngine::Fast { 120 } else { 900 };
         let status = wait_for_export(&mut child, handle, started, limit)?;
         if handle.cancelled() {
             return Err(Cancelled.into());
         }
         let diagnostic = std::fs::read_to_string(&log_path).unwrap_or_default();
         if !status.success() {
-            let hint = if request.engine == ExportEngine::Fast && !request.tiled {
+            let hint = if request.engine == ExportEngine::Fast {
                 " If the GPU ran out of memory, export with Reference (CPU, 64-bit) instead."
-            } else if request.engine == ExportEngine::Fast {
-                " If memory ran out, close other apps or export a smaller size."
             } else {
                 ""
             };
@@ -792,9 +769,6 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
             bail!("Export failed.{hint}\n{tail}");
         }
         let gpu = ExportEngine::ran_on_gpu_log(&diagnostic);
-        if request.engine == ExportEngine::Fast && !gpu {
-            bail!("Fast export did not use GPU; destination was not written.\n{diagnostic}");
-        }
         // Exit code 0 is not proof: a driver reset during the render can
         // still leave an image of unknown validity.
         if request.engine == ExportEngine::Fast && gpu && crate::host::display_reset_since(started) {
@@ -864,7 +838,6 @@ mod tests {
             border: None,
             size_arguments: vec!["--long-edge".into(), "2048".into()],
             save_arguments: vec!["--bit-depth".into(), "8".into()],
-            tiled: true,
         };
         let command = export_command(&request, Path::new("/tmp/p.json"), Path::new("/tmp/s.png"), &log_file).unwrap();
         let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -874,7 +847,6 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["--film", "gold"]));
         assert!(args.windows(2).any(|pair| pair == ["--paper", "endura"]));
         assert!(args.windows(2).any(|pair| pair == ["--params", "/tmp/p.json"]));
-        assert!(args.contains(&"--tiled".to_string()));
         assert!(args.contains(&"--scan-film".to_string()));
         assert!(args.ends_with(&["--bit-depth".into(), "8".into()]));
         let envs: Vec<_> = command

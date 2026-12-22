@@ -761,7 +761,6 @@ fn fast_render(
         border: state.border.exported(photo.width as u32, photo.height as u32),
         size_arguments: vec![],
         save_arguments: save.arguments(),
-        tiled: false,
     };
     crate::engine::run_export(&request, &crate::engine::ExportHandle::default()).unwrap();
     std::fs::read(destination).unwrap()

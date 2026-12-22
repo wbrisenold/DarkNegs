@@ -5364,9 +5364,8 @@ impl Model {
 
     /// Saves the current preview with the crop, rotation, border, and size.
     fn save_command(&self, output: &Path, size: ExportSize, save: SaveSettings) -> Value {
-        // Post after crop matches preview render order.
         let mut command = json!({"command": "save", "render_id": self.render_id, "output": output, "rotate_cw": self.rotation(),
-            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": false});
+            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": true});
         if self.state.crop.cropped() {
             let r = self.state.crop.rect;
             command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": self.state.crop.angle});
@@ -6122,8 +6121,6 @@ impl Model {
 
     /// Whether Fast export may save current preview instead of developing.
     fn fast_export_uses_preview(&self, engine_choice: ExportEngine, save: SaveSettings) -> bool {
-        // Preview-match export: Fast GPU export with same space; removed !self.is_raw
-        // per design: RAW export may now use WGPU pipeline at export dimensions.
         engine_choice == ExportEngine::Fast
             && save.space_name() == self.rendered_space
             && self.can_save()
@@ -6135,7 +6132,7 @@ impl Model {
     fn export_now(
         &mut self,
         destination: PathBuf,
-        _engine_choice: ExportEngine,
+        engine_choice: ExportEngine,
         size: ExportSize,
         save: SaveSettings,
     ) {
@@ -6152,48 +6149,44 @@ impl Model {
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
         self.export_started = Instant::now();
-        if !self.render_at_export_size {
-            self.pending_export = Some((self.revision, destination, size, save));
-            self.preview_current = false;
-            self.schedule_render();
+        if self.fast_export_uses_preview(engine_choice, save)
+            && let Some(engine) = self.engine.clone()
+        {
+            self.saving = true;
+            self.mark(dirty::CHROME);
+            let staging = engine::staging_path(&destination);
+            let command = self.save_command(&staging, size, save);
+            let rating = self.export_rating();
+            engine.request(command, engine::timeout_for("save"), move |result| {
+                let moved = result.map(|_| {
+                    // Rating goes in before file is in place.
+                    if let Some(rating) = rating {
+                        negs_library::xmp::embed_in_file(&staging, rating)?;
+                    }
+                    crate::platform::replace_file(&staging, &destination)
+                });
+                let _ = std::fs::remove_file(&staging);
+                host::post(move |model: &mut Model| {
+                    model.saving = false;
+                    model.export_folder = None;
+                    model.mark(dirty::CHROME | dirty::STATUS);
+                    match moved {
+                        Ok(Ok(())) => {
+                            model.status = if model.render_on_gpu {
+                                format!("Exported {}", file_name(&destination))
+                            } else {
+                                format!("Exported {} on the CPU (32-bit): the photo was too large for the GPU", file_name(&destination))
+                            };
+                            host::export_finished();
+                        }
+                        Ok(Err(error)) => model.report(&error),
+                        Err(_) => model.run_export(destination, engine_choice, size, save),
+                    }
+                });
+            });
             return;
         }
-        if let Some(engine) = self.engine.clone() {
-                self.saving = true;
-                self.mark(dirty::CHROME);
-                let staging = engine::staging_path(&destination);
-                let command = self.save_command(&staging, size, save);
-                let rating = self.export_rating();
-                engine.request(command, engine::timeout_for("save"), move |result| {
-                    let moved = result.map(|_| {
-                        // Rating goes in before file is in place.
-                        if let Some(rating) = rating {
-                            negs_library::xmp::embed_in_file(&staging, rating)?;
-                        }
-                        crate::platform::replace_file(&staging, &destination)
-                    });
-                    let _ = std::fs::remove_file(&staging);
-                    host::post(move |model: &mut Model| {
-                        model.saving = false;
-                        model.export_folder = None;
-                        model.mark(dirty::CHROME | dirty::STATUS);
-                        match moved {
-                            Ok(Ok(())) => {
-                                model.status = if model.render_on_gpu {
-                                    format!("Exported {}", file_name(&destination))
-                                } else {
-                                    format!("Exported {} on the CPU (32-bit): the photo was too large for the GPU", file_name(&destination))
-                                };
-                                host::export_finished();
-                            }
-                            Ok(Err(error)) => model.report(&error),
-                            Err(error) => model.report(&anyhow::anyhow!("Save failed: {error}")),
-                        }
-                    });
-                });
-                return;
-        }
-        self.refuse("The image engine is not available. Restart Negs.");
+        self.run_export(destination, engine_choice, size, save);
     }
 
     /// The full-resolution export request for the current edit. Retouch
@@ -6240,14 +6233,6 @@ impl Model {
             save.bit_depth = 8;
         }
         let crop = self.state.crop.cropped().then_some(self.state.crop);
-        // Unknown source size means RAW metadata is still loading. Keep Fast
-        // export tiled; full-frame GPU allocation can fail before metadata settles.
-        let source_pixels = if self.source_size.0 == 0 || self.source_size.1 == 0 {
-            u64::MAX
-        } else {
-            self.source_size.0 as u64 * self.source_size.1 as u64
-        };
-        let tiled = engine_choice.tiles(source_pixels);
         Ok(ExportRequest {
             executable,
             engine: engine_choice,
@@ -6263,7 +6248,6 @@ impl Model {
             border: self.state.border.exported(photo.width as u32, photo.height as u32),
             size_arguments: size.arguments(),
             save_arguments: save.arguments(),
-            tiled,
         })
     }
 
@@ -7039,7 +7023,7 @@ mod tests {
 
     /// Bounded Fast exports keep full working resolution; fit only shapes the file.
     #[test]
-    fn bounded_fast_tiled_export_keeps_full_working_resolution() {
+    fn bounded_fast_export_keeps_full_working_resolution() {
         let mut model = Model::new(Preferences::default());
         model.source = Some(PathBuf::from("/photos/DSC_1.NEF"));
         model.source_size = (8192, 5464);
@@ -7073,7 +7057,6 @@ mod tests {
             let request = model
                 .export_request(destination.clone(), ExportEngine::Fast, size, save)
                 .unwrap();
-            assert!(request.tiled, "large Fast export tiles");
             assert!(json::get(&request.params, "io.photo_long_side_px").is_null(), "fit must not cap working size");
             assert_eq!(request.size_arguments, size.arguments(), "fit arguments stay");
         }
@@ -7143,7 +7126,6 @@ mod tests {
         let request = model
             .export_request(destination, ExportEngine::Fast, size, save)
             .unwrap();
-        assert!(!request.tiled, "small source stays whole-frame");
         assert!(json::get(&request.params, "io.photo_long_side_px").is_null(), "no automatic target enlarges it");
         assert_eq!(request.size_arguments, size.arguments());
     }

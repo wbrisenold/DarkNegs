@@ -28,6 +28,7 @@ export XDG_DATA_HOME="$profile/data"
 export XDG_STATE_HOME="$profile/state"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 export SPEKTRAFILM_ROOT="$root"
+export SPEKTRAFILM_F64_CLI="$root/target/dev-fast/spektrafilm-f64"
 export SPEKTRAFILM_F32_CLI="$root/target/dev-fast/spektrafilm"
 export SPEKTRAFILM_BACKEND=wgpu
 export SPEKTRAFILM_REQUIRE_GPU=1
