@@ -53,7 +53,6 @@ use spektrafilm_math::image::ImageBuf;
 use std::sync::Arc;
 
 /// Inputs shared by CPU and GPU spectral scanning implementations.
-#[derive(Clone, Copy)]
 pub struct SpectralScanInput<'a> {
     pub density_cmy: &'a ImageBuf,
     pub channel_density: &'a [[f64; 3]],
@@ -65,7 +64,6 @@ pub struct SpectralScanInput<'a> {
 }
 
 /// Inputs shared by CPU and GPU spectral printing implementations.
-#[derive(Clone, Copy)]
 pub struct SpectralPrintInput<'a> {
     pub density_cmy: &'a ImageBuf,
     pub channel_density: &'a [[f64; 3]],
@@ -920,12 +918,16 @@ pub fn select_backend() -> Box<dyn ComputeBackend> {
                 return Box::new(gpu);
             }
             if requested.as_deref() == Some("wgpu") {
-                assert!(std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_none(), "WGPU export unavailable for requested dimensions");
+                if std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_some() {
+                    panic!("wgpu backend requested but unavailable; refusing CPU fallback");
+                }
                 tracing::warn!("wgpu backend requested but unavailable; falling back");
             }
         }
     }
-    assert!(std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_none(), "WGPU export unavailable for requested dimensions");
+    if std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_some() {
+        panic!("GPU required but no wgpu backend is available");
+    }
     tracing::info!("using CPU backend");
     Box::new(cpu_backend::CpuBackend)
 }

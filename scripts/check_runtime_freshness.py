@@ -6,9 +6,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = {
-    "app": ROOT / "app/target/dev-fast/Negs",
-    "helper": ROOT / "target/dev-fast/spektrafilm-native",
-    "exporter": ROOT / "target/dev-fast/spektrafilm",
+    "app": ROOT / "app/target/release/Negs",
+    "helper": ROOT / "target/release/spektrafilm-native",
+    "exporter": ROOT / "target/release/spektrafilm",
 }
 
 def newer_source(binary: Path) -> Path | None:
@@ -34,4 +34,4 @@ for name, binary in BINARIES.items():
 if failures:
     print("runtime freshness failed:\n" + "\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print("runtime freshness passed: dev-fast app, helper, exporter")
+print("runtime freshness passed: app, helper, exporter")

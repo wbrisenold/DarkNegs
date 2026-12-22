@@ -827,6 +827,19 @@ fn run_tiled_tiles(
     mut consume: impl FnMut(TileSpec, TileOutcome) -> Result<()>,
 ) -> Result<()> {
     let total = grid.total();
+    let gpu_custom_lut = if backend.is_gpu()
+        && pipeline.params.io.effective_render_look() == crate::params::RenderLook::ReferentAgx
+    {
+        match crate::referent::gpu_scan_lut(&pipeline.params.io.output_color_space) {
+            Ok(lut) => Some(Arc::new(lut)),
+            Err(reason) => {
+                tracing::warn!(%reason, "Referent GPU LUT unavailable; using existing output transform");
+                None
+            }
+        }
+    } else {
+        None
+    };
     if !backend.is_gpu() || !backend.is_healthy() {
         for idx in 0..total {
             let (tile, tile_buf, tpipe) = prepare_tile(
@@ -866,9 +879,16 @@ fn run_tiled_tiles(
                 && !matches!(kind, TileOutputKind::Sums { .. }) {
                     let render_pipe = tpipe;
                     let tpipe = render_pipe.with_linear_custom_output();
-                    // Keep Referent exact: apply CPU LUT after WGPU scan readback.
-                    let gpu_custom_output = false;
-                    let output = ChainOutput::Scan;
+                    let gpu_custom_output = gpu_custom_lut.is_some()
+                        && render_pipe.params.io.effective_render_look()
+                            == crate::params::RenderLook::ReferentAgx;
+                    let output = if gpu_custom_output {
+                        ChainOutput::ScanLut(Arc::clone(
+                            gpu_custom_lut.as_ref().expect("checked above"),
+                        ))
+                    } else {
+                        ChainOutput::Scan
+                    };
                     let pending = tpipe
                         .submit_resident(&tile_buf, None, backend, output, Box::new(|| {}))
                         .ok_or_else(|| {

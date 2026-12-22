@@ -3,7 +3,7 @@
 ## Project target
 
 - Linux GPUI desktop in `app/` is the only supported application. Shared behavior
-  belongs in the Rust crates. The app builds as `app/target/dev-fast/Negs` for local production verification.
+  belongs in the Rust crates. The app builds as `app/target/release/Negs`.
 - FlashRaw develops every RAW. rawler is TIFF/EXIF metadata-only. Preserve the
   existing sidecar shape and export behavior unless a task changes them.
 - Social export decisions live in `docs/social-export-design.md`, the spec and
@@ -24,8 +24,8 @@
   folder, and controlled environment. Record commands and results in ticket or
   audit.
 - Also run host verification for app/export changes. This is separate from
-  `hgui`: launch same fresh `app/target/dev-fast/Negs`, same
-  `target/dev-fast/spektrafilm`, same WGPU environment, same real RAW input,
+  `hgui`: launch same fresh `app/target/release/Negs`, same
+  `target/release/spektrafilm`, same WGPU environment, same real RAW input,
   writable export folder, and fresh profile; run from host desktop only after
   isolated gate passes. Drive host app with CUA/Desktop Commander input and
   screenshots, not blind process launch. Record host display, launcher/path,
@@ -150,18 +150,18 @@
   `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping
   downloads; review the dry-run output first.
 - Build the Linux app with `./bin/tpl build`, then test
-  `app/target/dev-fast/Negs` in the isolated headless Sway harness for every app
+  `app/target/release/Negs` in the isolated headless Sway harness for every app
   change.
 - Canonical user launch is `./bin/negs`; it supplies repo root, bridge, GPU
-  environment and profile. Never use raw `app/target/dev-fast/Negs` as user
+  environment and profile. Never use raw `app/target/release/Negs` as user
   launcher; that artifact needs launch context supplied by `bin/negs`.
 - `.githooks/pre-push` is a no-op locally. Build locally first; if CI fails after that, fix on `main` and push again.
 
 ## Local warm build gate
 
-- This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: `dev-fast` app binary, `spektrafilm-native`, and Fast exporter `spektrafilm`, nothing else. These are production-verification binaries. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
+- This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: release app binary, `spektrafilm-native`, and Fast exporter `spektrafilm`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
 - `scripts/warm_build_gate.py` is a PreToolUse hook that blocks every other `cargo build`, `check`, `clippy`, `test`, `run`, `bench`, `fix`, `doc`, `install` and `package`, and passes all other commands. Registered as a standing tool rule, so it holds in every session.
-- Keep the warm build limited to its configured packages and `dev-fast` profile.
+- Keep the warm build limited to its configured packages and release profile.
 
 ## Checks before a push
 

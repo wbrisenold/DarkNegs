@@ -16,7 +16,7 @@ if "Builds are strictly serialized" not in agents:
 warm = (ROOT / "scripts/warm_app_build.sh").read_text(encoding="utf-8")
 if "flock -n 9" not in warm:
     raise SystemExit("build policy regression: warm build lock missing")
-if 'exporter_bin="target/dev-fast/spektrafilm"' not in warm:
+if 'exporter_bin="target/release/spektrafilm"' not in warm:
     raise SystemExit("build policy regression: Fast exporter missing from warm build")
 if "check_runtime_freshness.py" not in warm:
     raise SystemExit("build policy regression: runtime freshness gate missing")
@@ -26,7 +26,7 @@ if "check_no_running_negs.py" not in warm:
     raise SystemExit("build policy regression: running Negs gate missing")
 checker = runpy.run_path(str(ROOT / "scripts/check_no_running_negs.py"))
 is_negs_process = checker["is_negs_process"]
-deleted_exe = str(ROOT / "app/target/dev-fast/Negs") + " (deleted)"
+deleted_exe = str(ROOT / "app/target/release/Negs") + " (deleted)"
 if not is_negs_process(deleted_exe, ""):
     raise SystemExit("build policy regression: running Negs gate misses replaced executable")
 if is_negs_process("/tmp/not-negs (deleted)", "unrelated process"):

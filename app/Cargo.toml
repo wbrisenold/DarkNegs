@@ -61,13 +61,6 @@ dirs = "6"
 [profile.test]
 opt-level = 2
 
-[profile.dev-fast]
-inherits = "dev"
-codegen-units = 16
-incremental = true
-debug = 1
-opt-level = 1
-
 # BeautifulRust drop-in lints
 #
 # Paste this into your Cargo.toml (or replace [lints] with [workspace.lints] in a
