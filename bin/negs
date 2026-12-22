@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical Negs launcher. Never launch app/target/release/Negs directly.
+# Canonical Negs launcher. Never launch app/target/dev-fast/Negs directly.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 exec "$root/scripts/launch_negs_bridge.sh" "$@"

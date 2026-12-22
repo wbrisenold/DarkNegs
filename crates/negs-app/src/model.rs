@@ -238,6 +238,7 @@ impl ExportSize {
 
 /// One undo step: the state to restore, or a library action, and the
 /// action's name.
+#[derive(Debug)]
 struct UndoStack {
     undo: Vec<(Step, Cow<'static, str>)>,
     redo: Vec<(Step, Cow<'static, str>)>,
@@ -261,6 +262,7 @@ pub struct History {
 }
 
 /// What a finished render brings back to the UI thread.
+#[derive(Debug)]
 pub struct Rendered {
     pub id: u64,
     pub revision: u64,
@@ -407,6 +409,7 @@ pub fn reuse_key(command: &Value) -> Value {
 /// brightness match is pending, so it may be at the old exposure. Shown once
 /// the match leaves the render as it is (`release_held`); any edit drops it.
 /// Any kind of frame but a drag frame can be held.
+#[derive(Debug)]
 pub struct Held {
     pub revision: u64,
     pub generation: u64,
@@ -472,6 +475,7 @@ pub struct RenderRequest {
 
 /// A settled develop's pixels, for `edited_store::renders` and the open
 /// photograph's thumbnail.
+#[derive(Debug)]
 struct KeptDevelop {
     pixels: Arc<Vec<u8>>,
     width: u32,
@@ -485,6 +489,7 @@ struct KeptDevelop {
 /// The open photograph's thumbnail, filed from its settled preview as it's
 /// left (`saveOpenThumbnail`): composed and saved off the UI thread, then
 /// shown in the strip and grid at once.
+#[derive(Debug)]
 pub struct OpenThumbnail {
     pixels: Arc<Vec<u8>>,
     width: u32,
@@ -601,6 +606,12 @@ fn stand_in_pixels(key: &str, loose: Option<&str>) -> Option<(Vec<u8>, u32, u32)
         p.swap(0, 2);
     }
     Some((rgba, w, h))
+}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model").finish_non_exhaustive()
+    }
 }
 
 pub struct Model {
@@ -831,6 +842,7 @@ pub struct Model {
     waiting_output: Option<(Instant, Output, Box<dyn FnOnce(&mut Model)>)>,
     /// Save Preview clicked on a cached restore: revision, destination, size and settings, saved after its render.
     pending_save: Option<(u64, PathBuf, ExportSize, SaveSettings)>,
+    pending_export: Option<(u64, PathBuf, ExportSize, SaveSettings)>,
     /// A settled frame of the current edit, held while its brightness match
     /// is pending: the canvas goes from the previous frame straight to the
     /// matched one (see `render_finished`).
@@ -1068,6 +1080,7 @@ impl Model {
             handoff,
             waiting_output: None,
             pending_save: None,
+            pending_export: None,
             held: None,
             quick_step: None,
             quick_frame: None,
@@ -2137,7 +2150,7 @@ impl Model {
         self.mark(dirty::INSPECTOR | dirty::STRUCTURE);
     }
     pub fn reset_value(&mut self, path: &str) {
-",         let value = self.default_value(path).clone();
+        let value = self.default_value(path).clone();
         self.set(path, value);
         self.refind_negative(Some(&[path]));
     }
@@ -3622,6 +3635,7 @@ impl Model {
         self.showing_cached_preview = false;
         self.preview_cache_wait = None;
         self.pending_save = None;
+        self.pending_export = None;
         self.render_id = 0;
         self.render_at_export_size = false;
         self.render_on_gpu = false;
@@ -4484,6 +4498,7 @@ impl Model {
         if invalidate {
             self.preview_cache_wait = None;
             self.pending_save = None;
+            self.pending_export = None;
             self.preview_cache.invalidate();
             self.showing_cached_preview = false;
         }
@@ -4564,7 +4579,7 @@ impl Model {
         let state_key = state.rendered();
         let mut command = json!({"command": "render", "input": source, "source_generation": generation,
             "film": state.film, "paper": state.paper, "params": state.params,
-            "limit_preview": self.state.limit_preview, "preview_path": buffer,
+            "limit_preview": if self.pending_save.is_some() || self.pending_export.is_some() { false } else { self.state.limit_preview }, "preview_path": buffer,
         });
         // The target describes the cropped photograph; the helper sizes the frame from the crop.
         if self.size_mode() == state::SizeMode::LongestSide && self.state.crop.cropped() {
@@ -4577,7 +4592,11 @@ impl Model {
         // Every RAW preview decodes at the clamp whatever it renders, so a
         // drag and the frame it settles to share one decode.
         if self.is_raw {
-            command["decode_scale"] = json!(self.raw_frame_scale(None, preview_size));
+            command["decode_scale"] = json!(if self.pending_save.is_some() || self.pending_export.is_some() {
+                1.0
+            } else {
+                self.raw_frame_scale(None, preview_size)
+            });
         }
         // While a slider moves, render only as many pixels as the canvas
         // shows; the frame on release is the settled one. A discrete edit
@@ -4614,11 +4633,17 @@ impl Model {
             self.quick_step == Some(frame),
             reuses_output,
         );
-        let kind = step.kind();
-        let interactive_scale = step.interactive_scale().or_else(|| {
-            self.is_raw
-                .then(|| self.raw_frame_scale(None, preview_size))
-        });
+        let kind = if self.pending_save.is_some() || self.pending_export.is_some() {
+            FrameKind::Settled
+        } else {
+            step.kind()
+        };
+        // Settled RAW frame uses full preview cap. Only Quick/Drag use reduced scale.
+        let interactive_scale = if self.pending_save.is_some() || self.pending_export.is_some() {
+            None
+        } else {
+            step.interactive_scale()
+        };
         if let Some(scale) = interactive_scale {
             command["interactive_scale"] = json!(scale);
         }
@@ -4787,6 +4812,7 @@ impl Model {
                     && generation == self.source_generation
                 {
                     self.pending_save = None;
+                    self.pending_export = None;
                 }
                 if let Err(error) = rendered
                     && kind != FrameKind::Quick
@@ -4983,6 +5009,12 @@ impl Model {
             && revision == self.revision
         {
             self.save_preview_now(destination, size, save);
+        }
+        if kind == FrameKind::Settled && self.render_id != 0
+            && let Some((revision, destination, size, save)) = self.pending_export.take()
+            && revision == self.revision
+        {
+            self.export_now(destination, ExportEngine::Fast, size, save);
         }
     }
 
@@ -5332,8 +5364,9 @@ impl Model {
 
     /// Saves the current preview with the crop, rotation, border, and size.
     fn save_command(&self, output: &Path, size: ExportSize, save: SaveSettings) -> Value {
+        // Post after crop matches preview render order.
         let mut command = json!({"command": "save", "render_id": self.render_id, "output": output, "rotate_cw": self.rotation(),
-            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": true});
+            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": false});
         if self.state.crop.cropped() {
             let r = self.state.crop.rect;
             command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": self.state.crop.angle});
@@ -6032,7 +6065,9 @@ impl Model {
             return;
         }
         if !self.render_at_export_size {
-            self.run_export(destination, ExportEngine::Fast, size, save);
+            self.pending_save = Some((self.revision, destination, size, save));
+            self.preview_current = false;
+            self.schedule_render();
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -6087,19 +6122,20 @@ impl Model {
 
     /// Whether Fast export may save current preview instead of developing.
     fn fast_export_uses_preview(&self, engine_choice: ExportEngine, save: SaveSettings) -> bool {
+        // Preview-match export: Fast GPU export with same space; removed !self.is_raw
+        // per design: RAW export may now use WGPU pipeline at export dimensions.
         engine_choice == ExportEngine::Fast
             && save.space_name() == self.rendered_space
             && self.can_save()
             && self.render_at_export_size
-            // RAW export must use full-resolution tiled worker, not preview helper.
-            && !self.is_raw
             && !crate::masks::has_erase_strokes(&self.state.params)
     }
+
 
     fn export_now(
         &mut self,
         destination: PathBuf,
-        engine_choice: ExportEngine,
+        _engine_choice: ExportEngine,
         size: ExportSize,
         save: SaveSettings,
     ) {
@@ -6116,9 +6152,13 @@ impl Model {
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
         self.export_started = Instant::now();
-        let uses_preview = self.fast_export_uses_preview(engine_choice, save);
-        if uses_preview {
-            if let Some(engine) = self.engine.clone() {
+        if !self.render_at_export_size {
+            self.pending_export = Some((self.revision, destination, size, save));
+            self.preview_current = false;
+            self.schedule_render();
+            return;
+        }
+        if let Some(engine) = self.engine.clone() {
                 self.saving = true;
                 self.mark(dirty::CHROME);
                 let staging = engine::staging_path(&destination);
@@ -6147,14 +6187,13 @@ impl Model {
                                 host::export_finished();
                             }
                             Ok(Err(error)) => model.report(&error),
-                            Err(_) => model.run_export(destination, engine_choice, size, save),
+                            Err(error) => model.report(&anyhow::anyhow!("Save failed: {error}")),
                         }
                     });
                 });
                 return;
-            }
         }
-        self.run_export(destination, engine_choice, size, save);
+        self.refuse("The image engine is not available. Restart Negs.");
     }
 
     /// The full-resolution export request for the current edit. Retouch
@@ -6332,6 +6371,7 @@ impl Model {
         self.drop_held("close");
         self.waiting_output = None;
         self.pending_save = None;
+        self.pending_export = None;
         self.cancel_export();
         self.stop_batch_for_quit();
         if let Some(engine) = &self.engine {
@@ -6924,8 +6964,9 @@ mod tests {
             ExportSize::FULL,
             save,
         );
-        assert!(!model.saving, "capped preview must not take save branch");
-        assert!(model.exporting, "Save Preview must develop full frame");
+        assert!(!model.saving, "capped preview must wait for native full-frame render");
+        assert!(model.pending_save.is_some(), "Save Preview must queue native full-frame render");
+        assert!(!model.exporting, "Save Preview must not launch external exporter");
         model.render_at_export_size = true;
         assert!(
             model.fast_export_uses_preview(ExportEngine::Fast, save),

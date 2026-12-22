@@ -49,6 +49,13 @@ web-time = "1"
 [profile.dev]
 debug = 1
 
+[profile.dev-fast]
+inherits = "dev"
+codegen-units = 16
+incremental = true
+debug = 1
+opt-level = 1
+
 # Shipping settings (CI). Claude sessions build --release without
 # LTO, with 16 codegen units and incremental (.claude/settings.json): ~10× faster
 # rebuilds, byte-identical renders (all 496 golden renders, 2026-11-17), and

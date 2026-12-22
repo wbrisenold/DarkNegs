@@ -68,47 +68,6 @@ pub fn apply(image: &mut ImageBuf, output_color_space: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// Compile Referent + AgX into LUT sampled by resident GPU export chain.
-pub(crate) fn gpu_scan_lut(output_color_space: &str) -> Result<spektrafilm_gpu::ScanLut, String> {
-    const SIZE: usize = 65;
-    let lut = match resolve_lut_path() {
-        Some(path) => load_cube(&path)?,
-        None => embedded_lut()?,
-    };
-    let to_e_gamut = crate::agx_blender::TO_E_GAMUT;
-    let from_e_gamut = colorspace::mat3_inverse(&to_e_gamut);
-    let log2_min = crate::agx_blender::LOG2_MIN;
-    let log2_span = crate::agx_blender::LOG2_MAX - log2_min;
-    let mut data = Vec::with_capacity(SIZE * SIZE * SIZE * 4);
-    for b in 0..SIZE {
-        for g in 0..SIZE {
-            for r in 0..SIZE {
-                let allocated = [r, g, b].map(|n| n as f64 / (SIZE - 1) as f64);
-                let e_gamut = allocated.map(|v| 2.0f64.powf(log2_min + v * log2_span));
-                let linear_rec709 = colorspace::mat3_vec_f64(&from_e_gamut, e_gamut);
-                let rendered = transform_rec709(&lut, linear_rec709);
-                // Store BT.1886-encoded display codes: the log grid is coarse
-                // (0.39 stops per cell), and interpolating encoded values keeps
-                // smooth gradients accurate. Shader decodes with ^2.4.
-                data.push([
-                    rendered[0].max(0.0).powf(1.0 / 2.4) as f32,
-                    rendered[1].max(0.0).powf(1.0 / 2.4) as f32,
-                    rendered[2].max(0.0).powf(1.0 / 2.4) as f32,
-                    0.0,
-                ]);
-            }
-        }
-    }
-    let srgb = RgbColourspace::output("sRGB");
-    let output = RgbColourspace::output(output_color_space);
-    Ok(spektrafilm_gpu::ScanLut {
-        size: SIZE as u32,
-        rgba: data,
-        input_to_rec709: colorspace::mat_f32(colorspace::icc_rgb_to_rgb(output, srgb)),
-        rec709_to_output: colorspace::mat_f32(colorspace::icc_rgb_to_rgb(srgb, output)),
-    })
-}
-
 /// [`apply`] with an already-loaded table, so the pixel path can be tested
 /// without an installed LUT.
 fn apply_with_lut(image: &mut ImageBuf, output_color_space: &str, lut: &Lut3d) {
@@ -309,25 +268,14 @@ fn transplant(referent: [f64; 3], agx: [f64; 3]) -> [f64; 3] {
     if !referent_chroma.is_finite() || referent_chroma <= 1.0e-9 {
         return agx;
     }
-    let [agx_l, agx_a, agx_b] = oklab(agx);
-    let chroma = agx_a.hypot(agx_b);
+    let [agx_l, _, _] = oklab(agx);
     let (hue_cos, hue_sin) = (referent_a / referent_chroma, referent_b / referent_chroma);
-    let mut out = from_oklab([agx_l, chroma * hue_cos, chroma * hue_sin]);
-    // Setting chroma moves linear luminance, and pinning luminance moves
-    // chroma back by a few percent; four passes converge to both at once.
-    for _ in 0..4 {
-        let y = luminance(out);
-        if !y.is_finite() || y <= 1.0e-9 {
-            return agx;
-        }
-        let scaled = out.map(|value| value * (agx_y / y));
-        let [lightness, a, b] = oklab(scaled);
-        let current = a.hypot(b);
-        if !current.is_finite() || current <= 1.0e-12 {
-            return agx;
-        }
-        out = from_oklab([lightness, chroma * a / current, chroma * b / current]);
+    let out = from_oklab([agx_l, referent_chroma * hue_cos, referent_chroma * hue_sin]);
+    let y = luminance(out);
+    if !y.is_finite() || y <= 1.0e-9 {
+        return agx;
     }
+    let out = out.map(|value| value * (agx_y / y));
     fit_display_gamut(out, agx_y).unwrap_or(agx)
 }
 
@@ -563,8 +511,8 @@ mod tests {
             "saturation exceeded AgX's: {rendered_chroma} vs {agx_chroma}"
         );
         assert!(
-            (rendered_chroma - agx_chroma).abs() < (rendered_chroma - referent_chroma).abs(),
-            "saturation followed Referent ({referent_chroma}) more than AgX ({agx_chroma}): {rendered_chroma}"
+            (rendered_chroma - referent_chroma).abs() < 1.0e-3,
+            "saturation did not follow Referent ({referent_chroma}): {rendered_chroma}"
         );
         assert!(
             rendered.iter().all(|value| *value <= 1.0 + 1.0e-6),
@@ -591,13 +539,12 @@ mod tests {
         assert!((luminance(out) - luminance(agx)).abs() < 1.0e-9);
 
         let [_, ra, rb] = oklab(referent.map(|v| v * (luminance(agx) / luminance(referent))));
-        let [_, aa, ab] = oklab(agx);
         let [_, oa, ob] = oklab(out);
         assert!(
-            (oa.hypot(ob) - aa.hypot(ab)).abs() < 1.0e-3,
-            "saturation should be AgX's: {} vs {}",
+            (oa.hypot(ob) - ra.hypot(rb)).abs() < 1.0e-3,
+            "saturation should be Referent's: {} vs {}",
             oa.hypot(ob),
-            aa.hypot(ab)
+            ra.hypot(rb)
         );
         let cosine = (ra * oa + rb * ob) / (ra.hypot(rb) * oa.hypot(ob));
         assert!(cosine > 1.0 - 1.0e-4, "hue should be Referent's: {cosine}");
@@ -648,40 +595,4 @@ mod tests {
         assert!((logc3_encode_ei800(1.0) - 0.570_673).abs() < 1.0e-4);
     }
 
-    #[test]
-    fn gpu_scan_lut_tracks_referent_agx_transform() {
-        let compiled = gpu_scan_lut("sRGB").expect("GPU LUT");
-        let lut = Lut3d::from_triplets(
-            compiled.size as usize,
-            compiled
-                .rgba
-                .iter()
-                .flat_map(|rgba| rgba[..3].iter().copied())
-                .collect(),
-        );
-        let reference = resolve_lut_path()
-            .map_or_else(|| embedded_lut(), |path| load_cube(&path))
-            .unwrap();
-        let mut worst = 0.0f64;
-        for i in 0..128 {
-            let x = f64::from(i);
-            let rgb = [
-                ((x * 0.754_877_666).fract() * 12.0).max(1e-4),
-                ((x * 0.569_840_296 + 0.23).fract() * 12.0).max(1e-4),
-                ((x * 0.438_579_021 + 0.61).fract() * 12.0).max(1e-4),
-            ];
-            let e_gamut = colorspace::mat3_vec_f64(&crate::agx_blender::TO_E_GAMUT, rgb);
-            let allocated = e_gamut.map(|v| {
-                ((v.max(1e-10).log2() - crate::agx_blender::LOG2_MIN)
-                    / (crate::agx_blender::LOG2_MAX - crate::agx_blender::LOG2_MIN))
-                    .clamp(0.0, 1.0)
-            });
-            let approx = lut.sample(allocated).map(|v| v.max(0.0).powf(2.4));
-            let expected = transform_rec709(&reference, rgb);
-            for c in 0..3 {
-                worst = worst.max((approx[c] - expected[c]).abs());
-            }
-        }
-        assert!(worst < 0.01, "GPU LUT approximation max error {worst}");
-    }
 }
